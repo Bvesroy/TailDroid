@@ -193,6 +193,18 @@ public struct ProcessRunner: ProcessRunning, Sendable {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
+
+        var env = ProcessInfo.processInfo.environment
+        let existingPath = env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+        let prefix = BinaryLocator.defaultSearchPaths.joined(separator: ":")
+        if !existingPath.contains("/opt/homebrew/bin") {
+            env["PATH"] = "\(prefix):\(existingPath)"
+        }
+        if env["ADB"] == nil, let adbPath = BinaryLocator.locateADB() {
+            env["ADB"] = adbPath
+        }
+        process.environment = env
+
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice

@@ -27,50 +27,70 @@ public final class ScrcpyManager: ScrcpyManaging, @unchecked Sendable {
             recordURL: recordURL
         )
 
-        return try lock.withLock {
-            if let existingPID = activePIDs[target] {
-                if processRunner.isProcessRunning(pid: existingPID) {
-                    return existingPID
+        if let existingPID = lock.withLock({
+            if let pid = activePIDs[target] {
+                if processRunner.isProcessRunning(pid: pid) {
+                    return pid
                 }
                 activePIDs.removeValue(forKey: target)
             }
+            return nil
+        }) {
+            return existingPID
+        }
 
-            do {
-                let pid = try processRunner.spawn(executable: scrcpyPath, arguments: arguments)
-                if !processRunner.isProcessRunning(pid: pid), preferences.audioSource != .output {
-                    var fallbackPrefs = preferences
-                    fallbackPrefs.audioSource = .output
-                    fallbackPrefs.audioDup = false
-                    let fallbackArgs = Self.buildArguments(
-                        target: target,
-                        preferences: fallbackPrefs,
-                        recordURL: recordURL
-                    )
-                    let fallbackPID = try processRunner.spawn(executable: scrcpyPath, arguments: fallbackArgs)
-                    if processRunner.isProcessRunning(pid: fallbackPID) || fallbackPrefs.streamMode == .audioOnly {
-                        activePIDs[target] = fallbackPID
-                        return fallbackPID
-                    }
+        do {
+            let pid = try processRunner.spawn(executable: scrcpyPath, arguments: arguments)
+            if preferences.streamMode != .audioOnly {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+
+            if !processRunner.isProcessRunning(pid: pid), preferences.audioSource != .output {
+                var fallbackPrefs = preferences
+                fallbackPrefs.audioSource = .output
+                fallbackPrefs.audioDup = false
+                let fallbackArgs = Self.buildArguments(
+                    target: target,
+                    preferences: fallbackPrefs,
+                    recordURL: recordURL
+                )
+                let fallbackPID = try processRunner.spawn(executable: scrcpyPath, arguments: fallbackArgs)
+                if fallbackPrefs.streamMode != .audioOnly {
+                    try? await Task.sleep(nanoseconds: 250_000_000)
                 }
-                if !processRunner.isProcessRunning(pid: pid),
-                   preferences.audioEnabled,
-                   preferences.streamMode != .audioOnly {
-                    var videoOnlyPrefs = preferences
-                    videoOnlyPrefs.audioEnabled = false
-                    let videoOnlyArgs = Self.buildArguments(
-                        target: target,
-                        preferences: videoOnlyPrefs,
-                        recordURL: recordURL
-                    )
-                    let videoOnlyPID = try processRunner.spawn(executable: scrcpyPath, arguments: videoOnlyArgs)
-                    activePIDs[target] = videoOnlyPID
+                if processRunner.isProcessRunning(pid: fallbackPID) || fallbackPrefs.streamMode == .audioOnly {
+                    lock.withLock { activePIDs[target] = fallbackPID }
+                    return fallbackPID
+                }
+            }
+
+            if !processRunner.isProcessRunning(pid: pid),
+               preferences.audioEnabled,
+               preferences.streamMode != .audioOnly {
+                var videoOnlyPrefs = preferences
+                videoOnlyPrefs.audioEnabled = false
+                let videoOnlyArgs = Self.buildArguments(
+                    target: target,
+                    preferences: videoOnlyPrefs,
+                    recordURL: recordURL
+                )
+                let videoOnlyPID = try processRunner.spawn(executable: scrcpyPath, arguments: videoOnlyArgs)
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                if processRunner.isProcessRunning(pid: videoOnlyPID) {
+                    lock.withLock { activePIDs[target] = videoOnlyPID }
                     return videoOnlyPID
                 }
-                activePIDs[target] = pid
-                return pid
-            } catch {
-                throw TailDroidError.scrcpyLaunchFailed(reason: error.localizedDescription)
             }
+
+            guard processRunner.isProcessRunning(pid: pid) || preferences.streamMode == .audioOnly else {
+                throw TailDroidError.scrcpyLaunchFailed(reason: "scrcpy exited immediately after launch.")
+            }
+            lock.withLock { activePIDs[target] = pid }
+            return pid
+        } catch let error as TailDroidError {
+            throw error
+        } catch {
+            throw TailDroidError.scrcpyLaunchFailed(reason: error.localizedDescription)
         }
     }
 
