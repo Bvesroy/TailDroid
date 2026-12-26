@@ -76,10 +76,15 @@ final class DialerPanelController {
         }
 
         let hostingView = NSHostingView(rootView: PhoneDialerView(appState: appState))
-        hostingView.translatesAutoresizingMaskIntoConstraints = false
+        hostingView.autoresizingMask = [.width, .height]
+        let fitting = hostingView.fittingSize
+        let initialSize = NSSize(
+            width: max(380, fitting.width),
+            height: max(460, fitting.height)
+        )
 
         let newPanel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 380, height: 520),
+            contentRect: NSRect(origin: .zero, size: initialSize),
             styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false

@@ -143,7 +143,6 @@ public final class ScrcpyManager: ScrcpyManaging, @unchecked Sendable {
             }
             args.append(contentsOf: [
                 "--render-driver=metal",
-                "--no-mipmaps",
                 "--video-codec=\(preferences.videoCodec.rawValue)"
             ])
             if let maxSize = preferences.maxSize {

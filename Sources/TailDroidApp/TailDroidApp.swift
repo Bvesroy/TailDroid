@@ -11,10 +11,6 @@ struct TailDroidApp: App {
     var body: some Scene {
         MenuBarExtra("TailDroid", systemImage: appState.menuBarIconName) {
             MenuBarView(appState: appState)
-                .onChange(of: appState.dialerTriggerNonce) { _, _ in
-                    openWindow(id: "phone-dialer")
-                    NSApp.activate(ignoringOtherApps: true)
-                }
         }
         .menuBarExtraStyle(.window)
 
