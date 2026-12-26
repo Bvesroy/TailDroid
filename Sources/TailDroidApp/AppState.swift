@@ -1,0 +1,945 @@
+import AppKit
+import Combine
+import Foundation
+import SwiftUI
+import TailDroidCore
+import UniformTypeIdentifiers
+
+public struct ActiveCallSession: Equatable {
+    public let deviceID: UUID
+    public var primaryNumber: String
+    public var secondaryNumber: String?
+    public let startedAt: Date
+    public var isMuted: Bool = false
+    public var isOnHold: Bool = false
+    public var isVideoEnabled: Bool = false
+    public var notes: String = ""
+}
+
+@MainActor
+public final class AppState: ObservableObject {
+    public let processRunner: ProcessRunner
+    public let adbClient: ADBClient
+    public let tailscaleClient: TailscaleClient
+    public let scrcpyManager: ScrcpyManager
+    public let configStore: EncryptedConfigStore
+    public let networkMonitor: NetworkMonitor
+    public let launchAgentManager: LaunchAgentManager
+    public let connectionManager: ConnectionManager
+    public let setupWizardCoordinator: SetupWizardCoordinator
+    public let hotkeyManager: GlobalHotkeyManager
+    public let notificationMirrorService: NotificationMirrorService
+    public let clipboardSyncWatcher: ClipboardSyncWatcher
+    public let macMicStreamer = MacMicStreamer()
+
+    @Published public var selectedDeviceID: UUID?
+    @Published public var recoveryDeviceID: UUID?
+    @Published public var isLaunchAgentInstalled: Bool = false
+    @Published public var isLaunchAgentRunning: Bool = false
+    @Published public var isGlobalHotkeyEnabled: Bool = true
+    @Published public var isAutoClipboardSyncEnabled: Bool = false
+    @Published public var isScreenAuthRequired: Bool = false
+    @Published public private(set) var isMacMicForwarding: Bool = false
+    @Published public private(set) var macOutputDevices: [MacAudioDevice] = []
+    @Published public private(set) var macInputDevices: [MacAudioDevice] = []
+    @Published public var isRecordingByDevice: [UUID: URL] = [:]
+    @Published public var activeCall: ActiveCallSession?
+    @Published public var dialerTriggerNonce: Int = 0
+    @Published public var statusMessage: String?
+    @Published public var errorMessage: String?
+    @Published public var isPerformingAction: Bool = false
+
+    private let screenLockAuth = ScreenLockAuthService()
+    private var micInjectorPID: Int32?
+    private var cancellables: Set<AnyCancellable> = []
+    nonisolated(unsafe) private var notificationPollingTask: Task<Void, Never>?
+    private static let globalHotkeyDefaultsKey = "com.taildroid.globalHotkeyEnabled"
+    private static let autoClipboardDefaultsKey = "com.taildroid.autoClipboardSyncEnabled"
+    private static let requireScreenAuthDefaultsKey = "com.taildroid.requireScreenAuth"
+
+    public init() {
+        let runner = ProcessRunner()
+        let adb = ADBClient(processRunner: runner)
+        let tailscale = TailscaleClient(processRunner: runner)
+        let scrcpy = ScrcpyManager(processRunner: runner)
+        let store = EncryptedConfigStore()
+        let monitor = NetworkMonitor()
+        let launchAgent = LaunchAgentManager()
+
+        let manager = ConnectionManager(
+            adb: adb,
+            tailscale: tailscale,
+            scrcpy: scrcpy,
+            store: store,
+            networkMonitor: monitor
+        )
+        let wizard = SetupWizardCoordinator(
+            adb: adb,
+            tailscale: tailscale,
+            scrcpy: scrcpy,
+            store: store,
+            connectionManager: manager
+        )
+
+        self.processRunner = runner
+        self.adbClient = adb
+        self.tailscaleClient = tailscale
+        self.scrcpyManager = scrcpy
+        self.configStore = store
+        self.networkMonitor = monitor
+        self.launchAgentManager = launchAgent
+        self.connectionManager = manager
+        self.setupWizardCoordinator = wizard
+        self.hotkeyManager = GlobalHotkeyManager()
+        self.notificationMirrorService = NotificationMirrorService()
+        self.clipboardSyncWatcher = ClipboardSyncWatcher()
+
+        let savedHotkeyEnabled = UserDefaults.standard.object(forKey: Self.globalHotkeyDefaultsKey) as? Bool ?? true
+        let savedAutoClipboard = UserDefaults.standard.bool(forKey: Self.autoClipboardDefaultsKey)
+        let savedScreenAuth = UserDefaults.standard.bool(forKey: Self.requireScreenAuthDefaultsKey)
+        self.isGlobalHotkeyEnabled = savedHotkeyEnabled
+        self.isAutoClipboardSyncEnabled = savedAutoClipboard
+        self.isScreenAuthRequired = savedScreenAuth
+        self.selectedDeviceID = manager.devices.first?.id
+
+        self.hotkeyManager.onTrigger = { [weak self] in
+            Task { @MainActor [weak self] in
+                await self?.handleGlobalHotkey()
+            }
+        }
+        if savedHotkeyEnabled {
+            _ = self.hotkeyManager.register()
+        }
+        self.hotkeyManager.onDialerTrigger = { [weak self] in
+            self?.dialerTriggerNonce += 1
+        }
+
+        self.notificationMirrorService.onNotificationClicked = { [weak self] deviceID in
+            Task { @MainActor [weak self] in
+                await self?.openScreen(deviceID: deviceID)
+            }
+        }
+
+        manager.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.objectWillChange.send()
+                self?.syncSelectedDevice()
+                self?.syncContinuityServices()
+            }
+            .store(in: &cancellables)
+
+        wizard.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.objectWillChange.send()
+            }
+            .store(in: &cancellables)
+
+        refreshLaunchAgentStatus()
+        refreshAudioDevices()
+        manager.startMonitoring()
+        syncContinuityServices()
+    }
+
+    deinit {
+        notificationPollingTask?.cancel()
+    }
+
+    // MARK: - Derived State
+
+    public var devices: [PairedDevice] {
+        connectionManager.devices
+    }
+
+    public var selectedDevice: PairedDevice? {
+        if let selectedDeviceID, let match = devices.first(where: { $0.id == selectedDeviceID }) {
+            return match
+        }
+        return devices.first
+    }
+
+    public var selectedState: DeviceConnectionState {
+        guard let id = selectedDevice?.id else { return .disconnected }
+        return connectionManager.states[id] ?? .disconnected
+    }
+
+    public var selectedDiagnostic: DiagnosticSnapshot? {
+        guard let id = selectedDevice?.id else { return nil }
+        return connectionManager.diagnostics[id]
+    }
+
+    public var recoveryDevice: PairedDevice? {
+        if let recoveryDeviceID, let match = devices.first(where: { $0.id == recoveryDeviceID }) {
+            return match
+        }
+        return selectedDevice
+    }
+
+    public var recoveryDeviceState: DeviceConnectionState {
+        guard let id = recoveryDevice?.id else { return .disconnected }
+        return connectionManager.states[id] ?? .disconnected
+    }
+
+    public var menuBarIconName: String {
+        let allStates = connectionManager.states.values
+        let hasWarning = allStates.contains { state in
+            switch state {
+            case .rebootDetected, .debuggingDisabled, .error:
+                return true
+            default:
+                return false
+            }
+        }
+        if hasWarning {
+            return "exclamationmark.triangle"
+        }
+        if allStates.contains(where: \.isConnected) {
+            return "iphone.radiowaves.left.and.right"
+        }
+        return "iphone"
+    }
+
+    // MARK: - Window & Recovery Coordination
+
+    public func prepareSetupWizard() {
+        setupWizardCoordinator.reset()
+        setupWizardCoordinator.startUSBPolling()
+    }
+
+    public func prepareRecoveryGuide(for deviceID: UUID) {
+        recoveryDeviceID = deviceID
+    }
+
+    public func reconnectViaUSB(deviceID: UUID) async {
+        clearFeedback()
+        await connectionManager.connect(deviceID: deviceID, launchScrcpy: false)
+    }
+
+    // MARK: - LaunchAgent
+
+    public func refreshLaunchAgentStatus() {
+        let status = launchAgentManager.status()
+        isLaunchAgentInstalled = status.isInstalled
+        isLaunchAgentRunning = status.isRunning
+    }
+
+    public func refreshAudioDevices() {
+        macOutputDevices = MacAudioRouter.listOutputDevices()
+        macInputDevices = MacAudioRouter.listInputDevices()
+    }
+
+    public func stopMicInjectorIfNeeded(for deviceID: UUID) async {
+        if isMacMicForwarding {
+            await toggleMacMicForwarding(for: deviceID)
+        }
+    }
+
+    public func startPhoneCall(for deviceID: UUID, phoneNumber: String, useMacAudioAndMic: Bool) async {
+        clearFeedback()
+        isPerformingAction = true
+        defer { isPerformingAction = false }
+
+        do {
+            if useMacAudioAndMic {
+                if !isMacMicForwarding {
+                    await toggleMacMicForwarding(for: deviceID)
+                }
+                if let device = devices.first(where: { $0.id == deviceID }) {
+                    if let outUID = device.preferences.preferredMacOutputUID, !outUID.isEmpty {
+                        try? MacAudioRouter.setDefaultOutputDevice(uid: outUID)
+                    }
+                    var audioOnlyPrefs = device.preferences
+                    audioOnlyPrefs.streamMode = .audioOnly
+                    audioOnlyPrefs.audioEnabled = true
+                    audioOnlyPrefs.audioSource = .voiceCallDownlink
+                    await scrcpyManager.stopAll()
+                    await connectionManager.updatePreferences(deviceID: deviceID, preferences: audioOnlyPrefs)
+                    try? await connectionManager.openScreen(deviceID: deviceID, recordURL: nil)
+                }
+            }
+            try await connectionManager.placeCall(deviceID: deviceID, phoneNumber: phoneNumber)
+            macMicStreamer.isMuted = false
+            activeCall = ActiveCallSession(
+                deviceID: deviceID,
+                primaryNumber: phoneNumber,
+                startedAt: Date(),
+                isVideoEnabled: !useMacAudioAndMic
+            )
+            statusMessage = useMacAudioAndMic
+                ? "Calling \(phoneNumber) (call audio -> Mac headphones, Mac Mic active)."
+                : "Calling \(phoneNumber)..."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func toggleCallMute() {
+        guard var call = activeCall else { return }
+        call.isMuted.toggle()
+        macMicStreamer.isMuted = call.isMuted || call.isOnHold
+        activeCall = call
+        statusMessage = call.isMuted ? "Mac Mic muted." : "Mac Mic unmuted."
+    }
+
+    public func toggleCallHold() async {
+        guard var call = activeCall else { return }
+        call.isOnHold.toggle()
+        macMicStreamer.isMuted = call.isMuted || call.isOnHold
+        activeCall = call
+        if call.isOnHold {
+            try? await connectionManager.sendKeyEvent(deviceID: call.deviceID, keyEvent: .volumeMute)
+        }
+        statusMessage = call.isOnHold ? "Call placed on hold (mic muted)." : "Call resumed."
+    }
+
+    public func toggleCallVideo() async {
+        guard var call = activeCall,
+              let device = devices.first(where: { $0.id == call.deviceID }) else { return }
+        call.isVideoEnabled.toggle()
+        activeCall = call
+        var prefs = device.preferences
+        prefs.streamMode = call.isVideoEnabled ? .mirror : .audioOnly
+        prefs.audioEnabled = true
+        await connectionManager.updatePreferences(deviceID: call.deviceID, preferences: prefs)
+        try? await connectionManager.openScreen(deviceID: call.deviceID, recordURL: nil)
+        statusMessage = call.isVideoEnabled ? "Switched to Video Call mirror." : "Switched to Audio-Only call."
+    }
+
+    public func addCall(number: String) async {
+        guard var call = activeCall else { return }
+        let trimmed = number.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        do {
+            try await connectionManager.placeCall(deviceID: call.deviceID, phoneNumber: trimmed)
+            call.secondaryNumber = trimmed
+            activeCall = call
+            statusMessage = "Dialing second call: \(trimmed)..."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func saveCallNote(_ text: String, number: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("TailDroid/CallNotes", isDirectory: true)
+            ?? FileManager.default.temporaryDirectory.appendingPathComponent("TailDroidCallNotes", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+            let safeNum = number.replacingOccurrences(of: "[^0-9+]", with: "", options: .regularExpression)
+            let fileURL = folder.appendingPathComponent("call_\(safeNum)_\(stamp).txt")
+            let body = "Call with \(number)\nDate: \(Date())\n\n\(trimmed)\n"
+            try body.write(to: fileURL, atomically: true, encoding: .utf8)
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(trimmed, forType: .string)
+            statusMessage = "Saved note to Documents/TailDroid/CallNotes (and copied)."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func endPhoneCall(for deviceID: UUID) async {
+        clearFeedback()
+        isPerformingAction = true
+        defer { isPerformingAction = false }
+        do {
+            try await connectionManager.endCall(deviceID: deviceID)
+            if isRecordingByDevice[deviceID] != nil {
+                await toggleRecording(deviceID: deviceID)
+            }
+            if isMacMicForwarding {
+                await toggleMacMicForwarding(for: deviceID)
+            }
+            macMicStreamer.isMuted = false
+            activeCall = nil
+            statusMessage = "Call ended."
+        } catch {
+            activeCall = nil
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func toggleMacMicForwarding(for deviceID: UUID) async {
+        clearFeedback()
+        if isMacMicForwarding {
+            if let pid = micInjectorPID {
+                connectionManager.stopMicInjector(pid: pid)
+                micInjectorPID = nil
+            }
+            macMicStreamer.stop()
+            try? await connectionManager.removeReversePort(deviceID: deviceID, remotePort: 28765)
+            isMacMicForwarding = false
+            statusMessage = "Stopped Mac Mic forwarding."
+            return
+        }
+
+        let inputUID = devices.first(where: { $0.id == deviceID })?.preferences.preferredMacInputUID
+        isPerformingAction = true
+        defer { isPerformingAction = false }
+
+        do {
+            try await macMicStreamer.start(port: 28765, inputDeviceUID: inputUID)
+            do {
+                try await connectionManager.reversePort(deviceID: deviceID, remotePort: 28765, localPort: 28765)
+                if let dexURL = locateMicHelperDEX() {
+                    let pid = try await connectionManager.startMicInjector(
+                        deviceID: deviceID,
+                        dexURL: dexURL,
+                        port: 28765
+                    )
+                    micInjectorPID = pid
+                    statusMessage = "Mac Mic active for Voice Recorder & VoIP (AudioPolicy)."
+                } else {
+                    statusMessage = "Streaming Mac Mic PCM on tcp:28765 (taildroid-mic.dex not bundled)."
+                }
+            } catch {
+                if let pid = micInjectorPID {
+                    connectionManager.stopMicInjector(pid: pid)
+                    micInjectorPID = nil
+                }
+                macMicStreamer.stop()
+                try? await connectionManager.removeReversePort(deviceID: deviceID, remotePort: 28765)
+                throw error
+            }
+            isMacMicForwarding = true
+        } catch {
+            isMacMicForwarding = false
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func locateMicHelperDEX() -> URL? {
+        if let bundled = Bundle.main.url(forResource: "taildroid-mic", withExtension: "dex"),
+           FileManager.default.fileExists(atPath: bundled.path) {
+            return bundled
+        }
+        let devPath = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            .appendingPathComponent("Resources/taildroid-mic.dex")
+        if FileManager.default.fileExists(atPath: devPath.path) {
+            return devPath
+        }
+        let repoFallback = URL(fileURLWithPath: "/Users/bves/Developer/Projects/projects/TailDroid/Resources/taildroid-mic.dex")
+        return FileManager.default.fileExists(atPath: repoFallback.path) ? repoFallback : nil
+    }
+
+    public func setLaunchAgentEnabled(_ enabled: Bool) {
+        clearFeedback()
+        do {
+            if enabled {
+                try launchAgentManager.install()
+                statusMessage = "Background agent installed and started."
+            } else {
+                try launchAgentManager.uninstall()
+                statusMessage = "Background agent uninstalled."
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        refreshLaunchAgentStatus()
+    }
+
+    // MARK: - Global Hotkey
+
+    public func setGlobalHotkeyEnabled(_ enabled: Bool) {
+        clearFeedback()
+        isGlobalHotkeyEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: Self.globalHotkeyDefaultsKey)
+        if enabled {
+            if hotkeyManager.register() {
+                statusMessage = "Global hotkey ⌘⇧P enabled."
+            } else {
+                errorMessage = "Could not register global hotkey ⌘⇧P."
+            }
+        } else {
+            hotkeyManager.unregister()
+            statusMessage = "Global hotkey ⌘⇧P disabled."
+        }
+    }
+
+    public func setScreenAuthRequired(_ enabled: Bool) {
+        clearFeedback()
+        isScreenAuthRequired = enabled
+        UserDefaults.standard.set(enabled, forKey: Self.requireScreenAuthDefaultsKey)
+        statusMessage = enabled ? "Touch ID / Passcode gate enabled." : "Touch ID / Passcode gate disabled."
+    }
+
+    public func handleGlobalHotkey() async {
+        guard let id = selectedDevice?.id else {
+            statusMessage = "No paired device selected."
+            return
+        }
+        if case let .connected(_, target) = selectedState {
+            if scrcpyManager.isRunning(for: target) != nil {
+                await scrcpyManager.stop(for: target)
+                isRecordingByDevice.removeValue(forKey: id)
+                statusMessage = "Closed phone screen."
+            } else {
+                await openScreen(deviceID: id)
+            }
+        } else {
+            guard await authorizeScreenAccessIfRequired(for: id) else { return }
+            await connect(deviceID: id, launchScrcpy: true)
+        }
+    }
+
+    // MARK: - Connection Actions
+
+    public func connect(deviceID: UUID, launchScrcpy: Bool = false) async {
+        clearFeedback()
+        isPerformingAction = true
+        defer { isPerformingAction = false }
+        await connectionManager.connect(deviceID: deviceID, launchScrcpy: launchScrcpy)
+    }
+
+    public func disconnect(deviceID: UUID) async {
+        clearFeedback()
+        isPerformingAction = true
+        defer { isPerformingAction = false }
+        isRecordingByDevice.removeValue(forKey: deviceID)
+        await connectionManager.disconnect(deviceID: deviceID)
+    }
+
+    public func openScreen(deviceID: UUID) async {
+        clearFeedback()
+        guard await authorizeScreenAccessIfRequired(for: deviceID) else { return }
+        isPerformingAction = true
+        defer { isPerformingAction = false }
+        do {
+            try await connectionManager.openScreen(deviceID: deviceID, recordURL: nil)
+            statusMessage = "Opened phone screen."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func authorizeScreenAccessIfRequired(for deviceID: UUID) async -> Bool {
+        guard isScreenAuthRequired else { return true }
+        let deviceName = devices.first(where: { $0.id == deviceID })?.name ?? "Android Device"
+        do {
+            let granted = try await screenLockAuth.authenticateForScreenAccess(deviceName: deviceName)
+            if !granted {
+                errorMessage = "Authentication cancelled or failed."
+            }
+            return granted
+        } catch {
+            errorMessage = "Authentication cancelled or failed."
+            return false
+        }
+    }
+
+    public func toggleAutoConnect(deviceID: UUID) async {
+        clearFeedback()
+        await connectionManager.toggleAutoConnect(deviceID: deviceID)
+    }
+
+    public func updatePreferences(_ preferences: DisplayPreferences, for deviceID: UUID) async {
+        await connectionManager.updatePreferences(deviceID: deviceID, preferences: preferences)
+    }
+
+    public func revokePairing(deviceID: UUID) async {
+        clearFeedback()
+        isPerformingAction = true
+        defer { isPerformingAction = false }
+        isRecordingByDevice.removeValue(forKey: deviceID)
+        do {
+            try await connectionManager.revokePairing(deviceID: deviceID)
+            syncSelectedDevice()
+            statusMessage = "Device pairing revoked."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Clipboard, File Transfer, Screenshot & Recording
+
+    public func pushMacClipboard(to deviceID: UUID) async {
+        clearFeedback()
+        guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else {
+            errorMessage = "Mac clipboard is empty or does not contain text."
+            return
+        }
+        isPerformingAction = true
+        defer { isPerformingAction = false }
+        do {
+            try await connectionManager.syncClipboardToDevice(deviceID: deviceID, text: text)
+            statusMessage = "Pushed Mac clipboard to phone."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func pullPhoneClipboard(from deviceID: UUID) async {
+        clearFeedback()
+        isPerformingAction = true
+        defer { isPerformingAction = false }
+        do {
+            if let text = try await connectionManager.pullClipboardFromDevice(deviceID: deviceID), !text.isEmpty {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+                statusMessage = "Copied phone clipboard to Mac."
+            } else {
+                statusMessage = "Phone clipboard is empty."
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func sendFileToPhone(deviceID: UUID) async {
+        clearFeedback()
+        let panel = NSOpenPanel()
+        panel.title = "Send File to Phone"
+        panel.message = "Choose a file to copy to /sdcard/Download/"
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+
+        guard panel.runModal() == .OK, let localURL = panel.url else { return }
+
+        let remotePath = "/sdcard/Download/\(localURL.lastPathComponent)"
+        isPerformingAction = true
+        defer { isPerformingAction = false }
+        do {
+            try await connectionManager.pushFile(deviceID: deviceID, localURL: localURL, remotePath: remotePath)
+            statusMessage = "Sent \(localURL.lastPathComponent) to \(remotePath)."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func pullFileFromPhone(deviceID: UUID, remotePath: String) async {
+        clearFeedback()
+        let trimmed = remotePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            errorMessage = "Enter a remote file path on the phone (e.g. /sdcard/Download/file.txt)."
+            return
+        }
+
+        let panel = NSSavePanel()
+        panel.title = "Pull File from Phone"
+        panel.nameFieldStringValue = URL(fileURLWithPath: trimmed).lastPathComponent
+
+        guard panel.runModal() == .OK, let localURL = panel.url else { return }
+
+        isPerformingAction = true
+        defer { isPerformingAction = false }
+        do {
+            try await connectionManager.pullFile(deviceID: deviceID, remotePath: trimmed, localURL: localURL)
+            statusMessage = "Saved file to \(localURL.lastPathComponent)."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func takeScreenshot(deviceID: UUID) async {
+        clearFeedback()
+        let timestamp = Self.filenameTimestampFormatter.string(from: Date())
+        let panel = NSSavePanel()
+        panel.title = "Save Phone Screenshot"
+        panel.nameFieldStringValue = "TailDroid-Screenshot-\(timestamp).png"
+        panel.allowedContentTypes = [.png]
+        panel.directoryURL = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
+
+        guard panel.runModal() == .OK, let outputURL = panel.url else { return }
+
+        isPerformingAction = true
+        defer { isPerformingAction = false }
+        do {
+            try await connectionManager.captureScreenshot(deviceID: deviceID, outputURL: outputURL)
+            statusMessage = "Saved screenshot to \(outputURL.lastPathComponent)."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func toggleRecording(deviceID: UUID) async {
+        clearFeedback()
+        let state = connectionManager.states[deviceID] ?? .disconnected
+        guard case let .connected(_, target) = state else {
+            errorMessage = "Connect the device before recording."
+            return
+        }
+
+        if let existingURL = isRecordingByDevice[deviceID] {
+            isPerformingAction = true
+            defer { isPerformingAction = false }
+            await scrcpyManager.stop(for: target)
+            isRecordingByDevice.removeValue(forKey: deviceID)
+            statusMessage = "Saved recording to \(existingURL.lastPathComponent)."
+            return
+        }
+
+        let timestamp = Self.filenameTimestampFormatter.string(from: Date())
+        let panel = NSSavePanel()
+        panel.title = "Record Phone Screen"
+        panel.nameFieldStringValue = "TailDroid-Recording-\(timestamp).mp4"
+        panel.allowedContentTypes = [.mpeg4Movie]
+        panel.directoryURL = FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
+
+        guard panel.runModal() == .OK, let recordURL = panel.url else { return }
+
+        isPerformingAction = true
+        defer { isPerformingAction = false }
+
+        if scrcpyManager.isRunning(for: target) != nil {
+            await scrcpyManager.stop(for: target)
+        }
+
+        do {
+            try await connectionManager.openScreen(deviceID: deviceID, recordURL: recordURL)
+            isRecordingByDevice[deviceID] = recordURL
+            statusMessage = "Recording to \(recordURL.lastPathComponent)..."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Phase 1 Hardware Controls, APK Install & ADB Server
+
+    public func sendKeyEvent(_ keyEvent: AndroidKeyEvent, to deviceID: UUID) async {
+        clearFeedback()
+        isPerformingAction = true
+        defer { isPerformingAction = false }
+        do {
+            try await connectionManager.sendKeyEvent(deviceID: deviceID, keyEvent: keyEvent)
+            statusMessage = "Sent \(keyEvent.displayName)."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func setAutoRotation(_ enabled: Bool, for deviceID: UUID) async {
+        clearFeedback()
+        isPerformingAction = true
+        defer { isPerformingAction = false }
+        do {
+            try await connectionManager.setAutoRotation(deviceID: deviceID, enabled: enabled)
+            statusMessage = enabled ? "Auto-rotation enabled." : "Auto-rotation locked."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func installAPKWithPanel(for deviceID: UUID) async {
+        clearFeedback()
+        let panel = NSOpenPanel()
+        panel.title = "Install Android APK"
+        panel.message = "Choose an .apk file to install via adb install -r"
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        if let apkType = UTType(filenameExtension: "apk") {
+            panel.allowedContentTypes = [apkType]
+        }
+
+        guard panel.runModal() == .OK, let apkURL = panel.url else { return }
+
+        isPerformingAction = true
+        defer { isPerformingAction = false }
+        do {
+            try await connectionManager.installAPK(deviceID: deviceID, apkURL: apkURL)
+            statusMessage = "Installed \(apkURL.lastPathComponent)."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func handleDroppedURLs(_ urls: [URL], for deviceID: UUID) async {
+        guard !urls.isEmpty else { return }
+        clearFeedback()
+        isPerformingAction = true
+        defer { isPerformingAction = false }
+
+        var installedCount = 0
+        var pushedCount = 0
+        do {
+            for url in urls {
+                if url.pathExtension.lowercased() == "apk" {
+                    try await connectionManager.installAPK(deviceID: deviceID, apkURL: url)
+                    installedCount += 1
+                } else {
+                    let remotePath = "/sdcard/Download/\(url.lastPathComponent)"
+                    try await connectionManager.pushFile(deviceID: deviceID, localURL: url, remotePath: remotePath)
+                    pushedCount += 1
+                }
+            }
+            if installedCount > 0 && pushedCount > 0 {
+                statusMessage = "Installed \(installedCount) APK(s) and sent \(pushedCount) file(s)."
+            } else if installedCount > 0 {
+                statusMessage = installedCount == 1
+                    ? "Installed \(urls[0].lastPathComponent)."
+                    : "Installed \(installedCount) APKs."
+            } else if pushedCount > 0 {
+                statusMessage = pushedCount == 1
+                    ? "Sent \(urls[0].lastPathComponent) to /sdcard/Download/."
+                    : "Sent \(pushedCount) files to /sdcard/Download/."
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func restartADBServer() async {
+        clearFeedback()
+        isPerformingAction = true
+        defer { isPerformingAction = false }
+        isRecordingByDevice.removeAll()
+        do {
+            try await connectionManager.restartADBServer()
+            statusMessage = "ADB server restarted."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Phase 3 Continuity & Pinned App Launcher
+
+    public func setAutoClipboardSyncEnabled(_ enabled: Bool) {
+        clearFeedback()
+        isAutoClipboardSyncEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: Self.autoClipboardDefaultsKey)
+        syncContinuityServices()
+        statusMessage = enabled ? "Auto clipboard sync enabled." : "Auto clipboard sync disabled."
+    }
+
+    public func setNotificationMirroringEnabled(_ enabled: Bool, for deviceID: UUID) async {
+        clearFeedback()
+        guard var device = devices.first(where: { $0.id == deviceID }) else { return }
+
+        if enabled {
+            let granted = await notificationMirrorService.requestAuthorization()
+            if !granted && Bundle.main.bundleIdentifier != nil {
+                errorMessage = "Enable notifications for TailDroid in System Settings."
+            }
+        }
+
+        device.preferences.notificationMirroring = enabled
+        await connectionManager.updatePreferences(deviceID: deviceID, preferences: device.preferences)
+        syncContinuityServices()
+        statusMessage = enabled ? "Notification mirroring enabled." : "Notification mirroring disabled."
+    }
+
+    public func launchPinnedApp(_ app: PinnedApp, deviceID: UUID) async {
+        clearFeedback()
+        isPerformingAction = true
+        defer { isPerformingAction = false }
+        do {
+            try await connectionManager.launchApp(
+                deviceID: deviceID,
+                packageName: app.packageName,
+                launchScrcpy: true
+            )
+            statusMessage = "Launched \(app.name)."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func pinApp(name: String, packageName: String, deviceID: UUID) async {
+        clearFeedback()
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedPackage = packageName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty, !trimmedPackage.isEmpty else {
+            errorMessage = "Enter both an app name and Android package name."
+            return
+        }
+        guard let device = devices.first(where: { $0.id == deviceID }) else { return }
+
+        var updated = device.pinnedApps
+        if !updated.contains(where: { $0.packageName == trimmedPackage }) {
+            updated.append(PinnedApp(name: trimmedName, packageName: trimmedPackage))
+            await connectionManager.updatePinnedApps(deviceID: deviceID, pinnedApps: updated)
+            statusMessage = "Pinned \(trimmedName)."
+        }
+    }
+
+    public func unpinApp(id: UUID, deviceID: UUID) async {
+        clearFeedback()
+        guard let device = devices.first(where: { $0.id == deviceID }) else { return }
+        let updated = device.pinnedApps.filter { $0.id != id }
+        await connectionManager.updatePinnedApps(deviceID: deviceID, pinnedApps: updated)
+    }
+
+    public func loadInstalledPackages(for deviceID: UUID) async -> [String] {
+        (try? await connectionManager.listInstalledPackages(deviceID: deviceID)) ?? []
+    }
+
+    private func syncContinuityServices() {
+        let connectedDevices = devices.filter { connectionManager.states[$0.id]?.isConnected == true }
+
+        if isAutoClipboardSyncEnabled,
+           let activeDevice = selectedDevice,
+           connectionManager.states[activeDevice.id]?.isConnected == true {
+            if !clipboardSyncWatcher.isRunning {
+                let targetID = activeDevice.id
+                clipboardSyncWatcher.start(
+                    interval: 2.0,
+                    onMacClipboardChanged: { [weak self] text in
+                        Task { @MainActor [weak self] in
+                            try? await self?.connectionManager.syncClipboardToDevice(deviceID: targetID, text: text)
+                        }
+                    },
+                    pullDeviceClipboard: { [weak self] in
+                        try? await self?.connectionManager.pullClipboardFromDevice(deviceID: targetID)
+                    }
+                )
+            }
+        } else if clipboardSyncWatcher.isRunning {
+            clipboardSyncWatcher.stop()
+        }
+
+        let mirrorTargets = connectedDevices.filter { $0.preferences.notificationMirroring }
+        if mirrorTargets.isEmpty {
+            notificationPollingTask?.cancel()
+            notificationPollingTask = nil
+        } else if notificationPollingTask == nil {
+            notificationPollingTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    guard let self else { break }
+                    let targets = self.devices.filter {
+                        self.connectionManager.states[$0.id]?.isConnected == true
+                            && $0.preferences.notificationMirroring
+                    }
+                    if targets.isEmpty { break }
+
+                    for device in targets {
+                        if let items = try? await self.connectionManager.fetchNotifications(deviceID: device.id) {
+                            self.notificationMirrorService.publishNewNotifications(
+                                items,
+                                deviceID: device.id,
+                                deviceName: device.name
+                            )
+                        }
+                    }
+
+                    try? await Task.sleep(for: .seconds(8))
+                }
+            }
+        }
+    }
+
+    public func clearFeedback() {
+        statusMessage = nil
+        errorMessage = nil
+    }
+
+    // MARK: - Helpers
+
+    private func syncSelectedDevice() {
+        if let selectedDeviceID, devices.contains(where: { $0.id == selectedDeviceID }) {
+            return
+        }
+        selectedDeviceID = devices.first?.id
+    }
+
+    private static let filenameTimestampFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd-HHmmss"
+        return formatter
+    }()
+}

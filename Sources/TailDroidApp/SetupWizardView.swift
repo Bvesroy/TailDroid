@@ -1,0 +1,860 @@
+import SwiftUI
+import TailDroidCore
+
+/// Guided 9-step macOS wizard for pairing an Android device over USB -> Wireless ADB -> Tailscale.
+public struct SetupWizardView: View {
+    @ObservedObject public var coordinator: SetupWizardCoordinator
+    public var onComplete: () -> Void
+
+    @StateObject private var form = SetupWizardFormState()
+
+    public init(
+        coordinator: SetupWizardCoordinator,
+        onComplete: @escaping () -> Void
+    ) {
+        self.coordinator = coordinator
+        self.onComplete = onComplete
+    }
+
+    private var activeStep: SetupWizardStep {
+        form.stepOverride ?? coordinator.currentStep
+    }
+
+    private var activeStepIndex: Int {
+        SetupWizardStep.allCases.firstIndex(of: activeStep) ?? 0
+    }
+
+    private var totalSteps: Int {
+        SetupWizardStep.allCases.count
+    }
+
+    public var body: some View {
+        VStack(spacing: 0) {
+            headerSection
+            Divider()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    stepContent(for: activeStep)
+
+                    if let error = coordinator.errorMessage, !error.isEmpty {
+                        errorBanner(error)
+                    }
+                }
+                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            Divider()
+            footerSection
+        }
+        .frame(minWidth: 560, idealWidth: 580, minHeight: 480, idealHeight: 500)
+        .onAppear {
+            syncPortFieldsFromCoordinator()
+            if activeStep == .detectUSB {
+                form.isAutoPolling = true
+                coordinator.startUSBPolling()
+            }
+        }
+        .onDisappear {
+            form.isAutoPolling = false
+            coordinator.stopPolling()
+        }
+        .onChange(of: coordinator.currentStep) { _, newStep in
+            form.stepOverride = nil
+            if newStep == .detectUSB {
+                form.isAutoPolling = true
+                coordinator.startUSBPolling()
+            } else {
+                form.isAutoPolling = false
+                coordinator.stopPolling()
+            }
+            if newStep == .configureWirelessADB, form.wirelessHost.isEmpty,
+               let ip = coordinator.selectedTailscalePeer?.tailscaleIPs.first {
+                form.wirelessHost = ip
+            }
+        }
+    }
+
+    // MARK: - Header & Footer
+
+    private var headerSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Pair Android Device")
+                        .font(.title3.weight(.semibold))
+                    Text("Step \(activeStepIndex + 1) of \(totalSteps): \(stepTitle(activeStep))")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if coordinator.isBusy {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+            }
+
+            ProgressView(value: Double(activeStepIndex + 1), total: Double(totalSteps))
+                .progressViewStyle(.linear)
+
+            HStack(spacing: 6) {
+                ForEach(Array(SetupWizardStep.allCases.enumerated()), id: \.element) { index, step in
+                    Capsule()
+                        .fill(stepIndicatorColor(for: step, index: index))
+                        .frame(height: 4)
+                }
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
+        .background(.background)
+    }
+
+    private var footerSection: some View {
+        HStack {
+            Button("Start Over") {
+                form.stepOverride = nil
+                coordinator.reset()
+                form.isAutoPolling = true
+                coordinator.startUSBPolling()
+            }
+            .disabled(coordinator.isBusy)
+
+            if activeStepIndex > 0 {
+                Button("Back") {
+                    goBackOneStep()
+                }
+                .disabled(coordinator.isBusy)
+            }
+
+            Spacer()
+
+            Text(coordinator.statusMessage)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: 260, alignment: .trailing)
+
+            primaryFooterAction
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+        .background(.background)
+    }
+
+    @ViewBuilder
+    private var primaryFooterAction: some View {
+        switch activeStep {
+        case .detectUSB:
+            Button("Scan USB") {
+                Task { await coordinator.detectUSBDevice() }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(coordinator.isBusy)
+
+        case .verifyAuthorization:
+            Button("Verify Authorization") {
+                Task { await runStepAction(.verifyAuthorization) }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(coordinator.isBusy)
+
+        case .verifyTailscale:
+            Button("Check Tailscale") {
+                Task { await runStepAction(.verifyTailscale) }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(coordinator.isBusy)
+
+        case .wirelessPairing:
+            Button(form.pairingMode == .usbTCPIP ? "Enable TCP/IP" : "Pair Wirelessly") {
+                Task { await runWirelessPairing() }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(coordinator.isBusy)
+
+        case .configureWirelessADB:
+            Button("Connect Wireless ADB") {
+                Task {
+                    let port = Int(form.wirelessADBPortText) ?? coordinator.adbPort
+                    let ok = await coordinator.configureWirelessADB(port: port)
+                    if ok { form.stepOverride = nil }
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(coordinator.isBusy || coordinator.selectedTailscalePeer == nil)
+
+        case .saveConfiguration:
+            Button("Save Configuration") {
+                Task {
+                    let ok = await coordinator.saveConfiguration(customName: coordinator.deviceName)
+                    if ok { form.stepOverride = nil }
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(coordinator.isBusy || coordinator.selectedTailscalePeer == nil)
+
+        case .verifyScrcpy:
+            Button("Verify scrcpy") {
+                Task { await runStepAction(.verifyScrcpy) }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(coordinator.isBusy)
+
+        case .verifyWirelessWithoutUSB:
+            Button("Verify Wireless") {
+                Task { await runStepAction(.verifyWirelessWithoutUSB) }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(coordinator.isBusy)
+
+        case .complete:
+            Button("Finish") {
+                Task {
+                    if await coordinator.completeSetup(connectInManager: true) != nil {
+                        onComplete()
+                    }
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(coordinator.isBusy)
+        }
+    }
+
+    // MARK: - Step Views
+
+    @ViewBuilder
+    private func stepContent(for step: SetupWizardStep) -> some View {
+        switch step {
+        case .detectUSB:
+            detectUSBView
+        case .verifyAuthorization:
+            verifyAuthorizationView
+        case .verifyTailscale:
+            verifyTailscaleView
+        case .wirelessPairing:
+            wirelessPairingView
+        case .configureWirelessADB:
+            configureWirelessADBView
+        case .saveConfiguration:
+            saveConfigurationView
+        case .verifyScrcpy:
+            verifyScrcpyView
+        case .verifyWirelessWithoutUSB:
+            verifyWirelessWithoutUSBView
+        case .complete:
+            completeView
+        }
+    }
+
+    private var detectUSBView: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            stepHeaderCard(
+                icon: "cable.connector",
+                title: "Connect Android Device via USB",
+                subtitle: "Plug in your phone with a data-capable USB cable and enable USB Debugging in Developer options."
+            )
+
+            GroupBox("Live USB Detection") {
+                HStack(spacing: 12) {
+                    Circle()
+                        .fill(coordinator.isUSBPresent ? Color.green : Color.orange)
+                        .frame(width: 10, height: 10)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        if let usb = coordinator.detectedUSBDevice {
+                            Text("Detected: \(usb.model ?? usb.serial)")
+                                .font(.headline)
+                            Text("Serial: \(usb.serial) • State: \(usb.authState.rawValue)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text(form.isAutoPolling ? "Scanning for USB devices automatically..." : "No USB device detected yet")
+                                .font(.subheadline.weight(.medium))
+                            Text("Ensure Developer options → USB debugging is enabled.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Spacer()
+
+                    if form.isAutoPolling {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+
+                    Button(form.isAutoPolling ? "Pause Scan" : "Auto-Scan") {
+                        if form.isAutoPolling {
+                            form.isAutoPolling = false
+                            coordinator.stopPolling()
+                        } else {
+                            form.isAutoPolling = true
+                            coordinator.startUSBPolling()
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                }
+                .padding(8)
+            }
+        }
+    }
+
+    private var verifyAuthorizationView: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            stepHeaderCard(
+                icon: "checkmark.shield",
+                title: "Authorize USB Debugging",
+                subtitle: "Unlock your Android phone and accept the RSA key fingerprint prompt."
+            )
+
+            GroupBox("ADB Authorization Status") {
+                VStack(alignment: .leading, spacing: 10) {
+                    let state = coordinator.detectedUSBDevice?.authState ?? .notFound
+                    HStack {
+                        Text("Device:")
+                            .foregroundStyle(.secondary)
+                        Text(coordinator.detectedUSBDevice?.serial ?? "Unknown")
+                            .font(.body.monospaced())
+                        Spacer()
+                        authBadge(for: state)
+                    }
+
+                    Divider()
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("On your Android device:")
+                            .font(.subheadline.weight(.medium))
+                        Text("1. Unlock the screen.")
+                        Text("2. Check \"Always allow from this computer\".")
+                        Text("3. Tap \"Allow\" on the \"Allow USB debugging?\" dialog.")
+                    }
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                }
+                .padding(8)
+            }
+        }
+    }
+
+    private var verifyTailscaleView: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            stepHeaderCard(
+                icon: "network",
+                title: "Verify Tailscale & Select Android Peer",
+                subtitle: "Ensure Tailscale is running on both your Mac and Android device on the same Tailnet."
+            )
+
+            tailscalePeerPickerSection
+        }
+    }
+
+    private var wirelessPairingView: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            stepHeaderCard(
+                icon: "antenna.radiowaves.left.and.right",
+                title: "Enable Wireless ADB",
+                subtitle: "Choose USB TCP/IP (recommended for initial setup) or Android 11+ Wireless Debugging pairing."
+            )
+
+            Picker("Pairing Method", selection: $form.pairingMode) {
+                ForEach(WirelessPairingMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            if form.pairingMode == .usbTCPIP {
+                GroupBox("Option A: USB TCP/IP (Recommended)") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Runs `adb tcpip` over your connected USB cable so the phone listens for ADB over Tailscale.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+
+                        HStack {
+                            Text("ADB TCP Port:")
+                            TextField("5555", text: $form.tcpipPortText)
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 90)
+                            Spacer()
+                            if let usb = coordinator.detectedUSBDevice {
+                                Text("USB: \(usb.serial)")
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .padding(8)
+                }
+            } else {
+                GroupBox("Option B: Android 11+ Wireless Debugging") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("On your phone: Settings → Developer options → Wireless debugging → Pair device with pairing code.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+
+                        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
+                            GridRow {
+                                Text("Host / IP:")
+                                TextField("100.64.x.x", text: $form.wirelessHost)
+                                    .textFieldStyle(.roundedBorder)
+                            }
+                            GridRow {
+                                Text("Pairing Port:")
+                                TextField("37123", text: $form.wirelessPairingPortText)
+                                    .textFieldStyle(.roundedBorder)
+                                    .frame(width: 110)
+                            }
+                            GridRow {
+                                Text("6-Digit Code:")
+                                TextField("123456", text: $form.wirelessPairingCode)
+                                    .textFieldStyle(.roundedBorder)
+                                    .frame(width: 110)
+                            }
+                            GridRow {
+                                Text("Connect Port:")
+                                TextField("5555", text: $form.wirelessADBPortText)
+                                    .textFieldStyle(.roundedBorder)
+                                    .frame(width: 110)
+                            }
+                        }
+                    }
+                    .padding(8)
+                }
+            }
+        }
+    }
+
+    private var configureWirelessADBView: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            stepHeaderCard(
+                icon: "link",
+                title: "Connect Wireless ADB over Tailscale",
+                subtitle: "Connects `adb connect <tailscaleIP>:<port>` and verifies the device's hardware serial."
+            )
+
+            tailscalePeerPickerSection
+
+            GroupBox("Target Connection") {
+                HStack {
+                    Text("Selected IP:")
+                        .foregroundStyle(.secondary)
+                    Text(coordinator.selectedTailscalePeer?.tailscaleIPs.first ?? "None selected")
+                        .font(.body.monospaced())
+                    Spacer()
+                    Text("Port:")
+                        .foregroundStyle(.secondary)
+                    TextField("5555", text: $form.wirelessADBPortText)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 80)
+                }
+                .padding(8)
+            }
+        }
+    }
+
+    private var saveConfigurationView: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            stepHeaderCard(
+                icon: "lock.doc",
+                title: "Save Encrypted Device Configuration",
+                subtitle: "Name your device and review default scrcpy display preferences before saving."
+            )
+
+            GroupBox("Device Identity") {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("Device Name:")
+                            .frame(width: 110, alignment: .leading)
+                        TextField("Pixel 8 Pro", text: $coordinator.deviceName)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                    HStack {
+                        Text("Model:")
+                            .frame(width: 110, alignment: .leading)
+                            .foregroundStyle(.secondary)
+                        Text(coordinator.deviceModel ?? "Android Device")
+                        Spacer()
+                    }
+                    HStack {
+                        Text("Wireless Target:")
+                            .frame(width: 110, alignment: .leading)
+                            .foregroundStyle(.secondary)
+                        Text(coordinator.wirelessTarget ?? "Not connected")
+                            .font(.body.monospaced())
+                        Spacer()
+                    }
+                }
+                .padding(8)
+            }
+
+            GroupBox("Display & Input Preferences") {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("Resolution cap: \(coordinator.preferences.maxSize.map { "\($0)px" } ?? "Native")")
+                        Spacer()
+                        Text("\(coordinator.preferences.maxFPS) FPS • \(coordinator.preferences.videoBitRateMbps) Mbps")
+                            .foregroundStyle(.secondary)
+                    }
+                    .font(.callout)
+
+                    Divider()
+
+                    HStack(spacing: 16) {
+                        Toggle("Stay Awake", isOn: $coordinator.preferences.stayAwake)
+                        Toggle("Audio", isOn: $coordinator.preferences.audioEnabled)
+                        Toggle("Clipboard Sync", isOn: $coordinator.preferences.clipboardSync)
+                    }
+                    .toggleStyle(.checkbox)
+                }
+                .padding(8)
+            }
+        }
+    }
+
+    private var verifyScrcpyView: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            stepHeaderCard(
+                icon: "display",
+                title: "Verify scrcpy Video & Input",
+                subtitle: "Launches a quick scrcpy test session over Tailscale to confirm video streaming and input."
+            )
+
+            GroupBox("Stream Target") {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(coordinator.savedDevice?.name ?? coordinator.deviceName)
+                            .font(.headline)
+                        Text("Target: \(coordinator.wirelessTarget ?? "Unavailable")")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Launch & Verify scrcpy") {
+                        Task { await runStepAction(.verifyScrcpy) }
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(coordinator.isBusy)
+                }
+                .padding(8)
+            }
+        }
+    }
+
+    private var verifyWirelessWithoutUSBView: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            stepHeaderCard(
+                icon: "bolt.horizontal.circle",
+                title: "Unplug USB Cable & Verify Wireless",
+                subtitle: "Disconnect the USB cable now. TailDroid will confirm USB is gone and Tailscale ADB still responds."
+            )
+
+            GroupBox("Cable-Free Check") {
+                HStack(spacing: 12) {
+                    Image(systemName: coordinator.isUSBPresent ? "cable.connector" : "wifi")
+                        .font(.title2)
+                        .foregroundStyle(coordinator.isUSBPresent ? .orange : .green)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(coordinator.isUSBPresent ? "USB cable still detected" : "Ready to verify wireless ADB")
+                            .font(.subheadline.weight(.medium))
+                        Text("Target: \(coordinator.wirelessTarget ?? "Unavailable")")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+                .padding(8)
+            }
+        }
+    }
+
+    private var completeView: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            stepHeaderCard(
+                icon: "checkmark.circle.fill",
+                title: "Device Paired & Ready",
+                subtitle: "Your Android device is configured for remote Tailscale mirroring and file transfer."
+            )
+
+            if let device = coordinator.savedDevice {
+                GroupBox("Pairing Summary") {
+                    Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                        GridRow {
+                            Text("Name:").foregroundStyle(.secondary)
+                            Text(device.name).fontWeight(.medium)
+                        }
+                        GridRow {
+                            Text("Model:").foregroundStyle(.secondary)
+                            Text(device.model)
+                        }
+                        GridRow {
+                            Text("Tailscale IP:").foregroundStyle(.secondary)
+                            Text(device.tailscaleIP ?? "—").font(.body.monospaced())
+                        }
+                        GridRow {
+                            Text("ADB Port:").foregroundStyle(.secondary)
+                            Text("\(device.adbPort)").font(.body.monospaced())
+                        }
+                    }
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+    }
+
+    // MARK: - Shared Components
+
+    private var tailscalePeerPickerSection: some View {
+        GroupBox("Tailscale Peers & Manual IP") {
+            VStack(alignment: .leading, spacing: 10) {
+                if coordinator.tailscalePeers.isEmpty {
+                    Text("No Tailscale peers loaded yet. Click \"Check Tailscale\" or enter your Android device's Tailscale IP manually.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(coordinator.tailscalePeers) { peer in
+                        let isSelected = coordinator.selectedTailscalePeer?.id == peer.id
+                        Button {
+                            coordinator.selectedTailscalePeer = peer
+                            if let ip = peer.tailscaleIPs.first {
+                                form.wirelessHost = ip
+                            }
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                                Circle()
+                                    .fill(peer.online ? Color.green : Color.gray)
+                                    .frame(width: 8, height: 8)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(peer.hostName)
+                                        .font(.subheadline.weight(.medium))
+                                    Text(peer.tailscaleIPs.first ?? "No IP")
+                                        .font(.caption.monospaced())
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if let os = peer.os {
+                                    Text(os)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .padding(.vertical, 4)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                Divider()
+
+                HStack {
+                    TextField("Manual Tailscale IP (e.g. 100.64.0.12)", text: $form.manualTailscaleIP)
+                        .textFieldStyle(.roundedBorder)
+                    Button("Use Manual IP") {
+                        applyManualTailscaleIP()
+                    }
+                    .disabled(form.manualTailscaleIP.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .padding(8)
+        }
+    }
+
+    private func stepHeaderCard(icon: String, title: String, subtitle: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: icon)
+                .font(.title2)
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 32, height: 32)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.headline)
+                Text(subtitle)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func errorBanner(_ message: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.red)
+            Text(message)
+                .font(.callout)
+                .foregroundStyle(.primary)
+                .textSelection(.enabled)
+            Spacer()
+            Button("Retry") {
+                Task { await retryCurrentStep() }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(coordinator.isBusy)
+        }
+        .padding(10)
+        .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(Color.red.opacity(0.3), lineWidth: 1)
+        )
+    }
+
+    private func authBadge(for state: ADBAuthState) -> some View {
+        let color: Color = switch state {
+        case .authorized: .green
+        case .unauthorized: .orange
+        case .offline: .red
+        case .notFound: .gray
+        }
+        return Text(state.rawValue.uppercased())
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(color.opacity(0.15), in: Capsule())
+            .foregroundStyle(color)
+    }
+
+    // MARK: - Helpers
+
+    private func stepTitle(_ step: SetupWizardStep) -> String {
+        switch step {
+        case .detectUSB: return "Detect USB Device"
+        case .verifyAuthorization: return "Verify ADB Authorization"
+        case .verifyTailscale: return "Verify Tailscale"
+        case .wirelessPairing: return "Wireless Pairing"
+        case .configureWirelessADB: return "Configure Wireless ADB"
+        case .saveConfiguration: return "Save Configuration"
+        case .verifyScrcpy: return "Verify scrcpy"
+        case .verifyWirelessWithoutUSB: return "Verify Without USB"
+        case .complete: return "Complete"
+        }
+    }
+
+    private func stepIndicatorColor(for step: SetupWizardStep, index: Int) -> Color {
+        if index < activeStepIndex {
+            return .green
+        } else if step == activeStep {
+            return .accentColor
+        } else {
+            return .secondary.opacity(0.25)
+        }
+    }
+
+    private func syncPortFieldsFromCoordinator() {
+        let portString = String(coordinator.adbPort)
+        form.tcpipPortText = portString
+        form.wirelessADBPortText = portString
+    }
+
+    private func applyManualTailscaleIP() {
+        let trimmed = form.manualTailscaleIP.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let peer = TailscalePeer(
+            id: "manual-\(trimmed)",
+            hostName: trimmed,
+            dnsName: "",
+            tailscaleIPs: [trimmed],
+            online: true,
+            os: "android"
+        )
+        coordinator.selectedTailscalePeer = peer
+        form.wirelessHost = trimmed
+    }
+
+    private func goBackOneStep() {
+        let cases = SetupWizardStep.allCases
+        guard activeStepIndex > 0 else { return }
+        form.stepOverride = cases[activeStepIndex - 1]
+    }
+
+    private func runStepAction(_ step: SetupWizardStep) async {
+        let ok: Bool
+        switch step {
+        case .detectUSB:
+            ok = await coordinator.detectUSBDevice()
+        case .verifyAuthorization:
+            ok = await coordinator.verifyAuthorization()
+        case .verifyTailscale:
+            ok = await coordinator.verifyTailscale()
+        case .wirelessPairing:
+            ok = await runWirelessPairing()
+        case .configureWirelessADB:
+            let port = Int(form.wirelessADBPortText) ?? coordinator.adbPort
+            ok = await coordinator.configureWirelessADB(port: port)
+        case .saveConfiguration:
+            ok = await coordinator.saveConfiguration(customName: coordinator.deviceName)
+        case .verifyScrcpy:
+            ok = await coordinator.verifyScrcpy()
+        case .verifyWirelessWithoutUSB:
+            ok = await coordinator.verifyWirelessWithoutUSB()
+        case .complete:
+            ok = await coordinator.completeSetup(connectInManager: true) != nil
+        }
+        if ok {
+            form.stepOverride = nil
+        }
+    }
+
+    @discardableResult
+    private func runWirelessPairing() async -> Bool {
+        let ok: Bool
+        switch form.pairingMode {
+        case .usbTCPIP:
+            let port = Int(form.tcpipPortText) ?? 5555
+            ok = await coordinator.pairViaTCPIP(port: port)
+        case .wirelessCode:
+            let host = form.wirelessHost.trimmingCharacters(in: .whitespacesAndNewlines)
+            let pairingPort = Int(form.wirelessPairingPortText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+            let code = form.wirelessPairingCode.trimmingCharacters(in: .whitespacesAndNewlines)
+            let connectPort = Int(form.wirelessADBPortText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 5555
+            ok = await coordinator.pairViaWirelessCode(
+                host: host,
+                pairingPort: pairingPort,
+                code: code,
+                adbPort: connectPort
+            )
+        }
+        if ok {
+            form.stepOverride = nil
+        }
+        return ok
+    }
+
+    private func retryCurrentStep() async {
+        await runStepAction(activeStep)
+    }
+}
+
+@MainActor
+private final class SetupWizardFormState: ObservableObject {
+    @Published var stepOverride: SetupWizardStep?
+    @Published var manualTailscaleIP: String = ""
+    @Published var pairingMode: WirelessPairingMode = .usbTCPIP
+    @Published var tcpipPortText: String = "5555"
+    @Published var wirelessHost: String = ""
+    @Published var wirelessPairingPortText: String = ""
+    @Published var wirelessPairingCode: String = ""
+    @Published var wirelessADBPortText: String = "5555"
+    @Published var isAutoPolling: Bool = false
+}
+
+private enum WirelessPairingMode: String, CaseIterable, Identifiable {
+    case usbTCPIP
+    case wirelessCode
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .usbTCPIP: return "USB TCP/IP (Recommended)"
+        case .wirelessCode: return "Android 11+ Pairing Code"
+        }
+    }
+}

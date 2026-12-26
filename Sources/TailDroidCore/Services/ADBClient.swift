@@ -1,0 +1,740 @@
+import Foundation
+
+/// `ADBServicing` implementation backed by the `adb` CLI.
+public struct ADBClient: ADBServicing, Sendable {
+    public let adbPath: String
+    public let defaultTimeout: TimeInterval
+    private let processRunner: any ProcessRunning
+
+    public init(
+        processRunner: any ProcessRunning = ProcessRunner(),
+        adbPath: String = BinaryLocator.locateADB() ?? "/opt/homebrew/bin/adb",
+        defaultTimeout: TimeInterval = 15
+    ) {
+        self.processRunner = processRunner
+        self.adbPath = adbPath
+        self.defaultTimeout = defaultTimeout
+    }
+
+    public func listDevices() async throws -> [ADBDeviceInfo] {
+        let result = try await runADB(["devices", "-l"])
+        guard result.succeeded else {
+            throw TailDroidError.adbCommandFailed(
+                command: "devices -l",
+                stderr: nonEmptyDetail(result)
+            )
+        }
+        return Self.parseDevicesOutput(result.stdout)
+    }
+
+    /// Parses the output of `adb devices -l` into `ADBDeviceInfo` entries.
+    public static func parseDevicesOutput(_ output: String) -> [ADBDeviceInfo] {
+        var devices: [ADBDeviceInfo] = []
+
+        for rawLine in output.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.isEmpty { continue }
+            if line.hasPrefix("List of devices attached") { continue }
+            if line.hasPrefix("*") { continue }
+
+            let tokens = line.split(whereSeparator: \.isWhitespace).map(String.init)
+            guard tokens.count >= 2 else { continue }
+
+            let serial = tokens[0]
+            let stateToken = tokens[1]
+            let authState: ADBAuthState
+            switch stateToken {
+            case "device":
+                authState = .authorized
+            case "unauthorized":
+                authState = .unauthorized
+            case "offline":
+                authState = .offline
+            default:
+                continue
+            }
+
+            var product: String?
+            var model: String?
+            var device: String?
+            var transportID: String?
+
+            for token in tokens.dropFirst(2) {
+                if let value = token.valueAfterPrefix("product:") {
+                    product = value
+                } else if let value = token.valueAfterPrefix("model:") {
+                    model = value
+                } else if let value = token.valueAfterPrefix("device:") {
+                    device = value
+                } else if let value = token.valueAfterPrefix("transport_id:") {
+                    transportID = value
+                }
+            }
+
+            devices.append(
+                ADBDeviceInfo(
+                    serial: serial,
+                    authState: authState,
+                    product: product,
+                    model: model,
+                    device: device,
+                    transportID: transportID
+                )
+            )
+        }
+
+        return devices
+    }
+
+    public func checkAuthState(target: String) async throws -> ADBAuthState {
+        let devices = try await listDevices()
+        return devices.first(where: { $0.serial == target })?.authState ?? .notFound
+    }
+
+    public func pair(host: String, port: Int, code: String) async throws {
+        let endpoint = "\(host):\(port)"
+        let result = try await runADB(["pair", endpoint, code], timeout: 30)
+        let combined = "\(result.stdout)\n\(result.stderr)"
+        let lower = combined.lowercased()
+
+        guard result.succeeded,
+              lower.contains("successfully paired") || !lower.contains("failed") else {
+            throw TailDroidError.adbPairingFailed(reason: nonEmptyDetail(result))
+        }
+    }
+
+    public func enableTCPIP(serial: String, port: Int) async throws {
+        let result = try await runADB(["-s", serial, "tcpip", "\(port)"])
+        if !result.succeeded {
+            throw mappedADBError(target: serial, command: "tcpip \(port)", result: result)
+        }
+    }
+
+    public func connect(host: String, port: Int) async throws {
+        let target = "\(host):\(port)"
+        let result = try await runADB(["connect", target])
+        let stdoutLower = result.stdout.lowercased()
+
+        let connected = result.succeeded && (
+            stdoutLower.contains("connected to") ||
+            stdoutLower.contains("already connected to")
+        )
+        if !connected {
+            throw TailDroidError.adbConnectionFailed(
+                target: target,
+                reason: nonEmptyDetail(result)
+            )
+        }
+    }
+
+    public func disconnect(target: String) async throws {
+        let result = try await runADB(["disconnect", target])
+        if !result.succeeded {
+            throw TailDroidError.adbCommandFailed(
+                command: "disconnect \(target)",
+                stderr: nonEmptyDetail(result)
+            )
+        }
+    }
+
+    public func getState(target: String) async throws -> ADBAuthState {
+        let result = try await runADB(["-s", target, "get-state"])
+        let stdout = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let combined = "\(result.stdout) \(result.stderr)".lowercased()
+
+        if result.succeeded && stdout == "device" {
+            return .authorized
+        }
+        if combined.contains("unauthorized") {
+            return .unauthorized
+        }
+        if combined.contains("offline") {
+            return .offline
+        }
+        if combined.contains("not found") || combined.contains("no devices") {
+            return .notFound
+        }
+        return .notFound
+    }
+
+    public func getDeviceProperty(target: String, property: String) async throws -> String? {
+        let result = try await runADB(["-s", target, "shell", "getprop", property])
+        if !result.succeeded {
+            throw mappedADBError(target: target, command: "shell getprop \(property)", result: result)
+        }
+        let value = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+
+    public func getBootID(target: String) async throws -> String? {
+        let result = try await runADB([
+            "-s", target, "shell", "cat", "/proc/sys/kernel/random/boot_id"
+        ])
+        if !result.succeeded {
+            throw mappedADBError(target: target, command: "shell cat boot_id", result: result)
+        }
+        let value = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+
+    public func pushFile(target: String, localURL: URL, remotePath: String) async throws {
+        let result = try await runADB(
+            ["-s", target, "push", localURL.path, remotePath],
+            timeout: 120
+        )
+        if !result.succeeded {
+            throw mappedADBError(target: target, command: "push", result: result)
+        }
+    }
+
+    public func pullFile(target: String, remotePath: String, localURL: URL) async throws {
+        let result = try await runADB(
+            ["-s", target, "pull", remotePath, localURL.path],
+            timeout: 120
+        )
+        if !result.succeeded {
+            throw mappedADBError(target: target, command: "pull", result: result)
+        }
+    }
+
+    public func captureScreenshot(target: String, outputURL: URL) async throws {
+        let args = ["-s", target, "exec-out", "screencap", "-p"]
+
+        if let concreteRunner = processRunner as? ProcessRunner {
+            let dataResult = try await concreteRunner.runData(
+                executable: adbPath,
+                arguments: args,
+                timeout: 30
+            )
+            guard dataResult.succeeded, !dataResult.stdout.isEmpty else {
+                let stderr = String(decoding: dataResult.stderr, as: UTF8.self)
+                throw TailDroidError.adbCommandFailed(
+                    command: "exec-out screencap -p",
+                    stderr: stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+                )
+            }
+            try dataResult.stdout.write(to: outputURL, options: .atomic)
+            return
+        }
+
+        let result = try await runADB(args, timeout: 30)
+        guard result.succeeded, !result.stdout.isEmpty else {
+            throw mappedADBError(target: target, command: "exec-out screencap -p", result: result)
+        }
+        try Data(result.stdout.utf8).write(to: outputURL, options: .atomic)
+    }
+
+    public func getClipboard(target: String) async throws -> String? {
+        // Best-effort clipboard read across Android versions.
+        if let result = try? await runADB(["-s", target, "shell", "cmd", "clipboard", "get"]),
+           result.succeeded {
+            let text = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty, !text.lowercased().contains("unknown command") {
+                return text
+            }
+        }
+
+        if let result = try? await runADB([
+            "-s", target, "shell", "service", "call", "clipboard", "2", "s16", "com.android.shell"
+        ]), result.succeeded {
+            if let parsed = Self.parseServiceCallParcelString(result.stdout) {
+                return parsed
+            }
+        }
+
+        return nil
+    }
+
+    public func setClipboard(target: String, text: String) async throws {
+        let quoted = Self.shellQuote(text)
+        let cmdResult = try await runADB([
+            "-s", target, "shell", "cmd", "clipboard", "set", quoted
+        ])
+        if cmdResult.succeeded && !cmdResult.stdout.lowercased().contains("unknown command") {
+            return
+        }
+
+        let broadcastResult = try await runADB([
+            "-s", target, "shell", "am", "broadcast",
+            "-a", "clipper.set",
+            "-e", "text", quoted
+        ])
+        if !broadcastResult.succeeded {
+            throw mappedADBError(
+                target: target,
+                command: "setClipboard",
+                result: cmdResult.stderr.isEmpty ? broadcastResult : cmdResult
+            )
+        }
+    }
+
+    public func sendKeyEvent(target: String, keyEvent: AndroidKeyEvent) async throws {
+        let result = try await runADB([
+            "-s", target, "shell", "input", "keyevent", "\(keyEvent.rawValue)"
+        ])
+        if !result.succeeded {
+            throw mappedADBError(
+                target: target,
+                command: "shell input keyevent \(keyEvent.rawValue)",
+                result: result
+            )
+        }
+    }
+
+    public func setAutoRotation(target: String, enabled: Bool) async throws {
+        let value = enabled ? "1" : "0"
+        let result = try await runADB([
+            "-s", target, "shell", "settings", "put", "system", "accelerometer_rotation", value
+        ])
+        if !result.succeeded {
+            throw mappedADBError(
+                target: target,
+                command: "shell settings put system accelerometer_rotation \(value)",
+                result: result
+            )
+        }
+    }
+
+    public func installAPK(target: String, apkURL: URL) async throws {
+        guard apkURL.pathExtension.lowercased() == "apk" else {
+            throw TailDroidError.invalidInput(
+                field: "apkURL",
+                reason: "File must have a .apk extension."
+            )
+        }
+        guard FileManager.default.fileExists(atPath: apkURL.path) else {
+            throw TailDroidError.invalidInput(
+                field: "apkURL",
+                reason: "APK file does not exist at \(apkURL.path)."
+            )
+        }
+
+        let result = try await runADB(
+            ["-s", target, "install", "-r", apkURL.path],
+            timeout: 120
+        )
+        let stdoutLower = result.stdout.lowercased()
+        guard result.succeeded, stdoutLower.contains("success") else {
+            throw TailDroidError.adbCommandFailed(
+                command: "install -r",
+                stderr: nonEmptyDetail(result)
+            )
+        }
+    }
+
+    public func restartADBServer() async throws {
+        let killResult = try await runADB(["kill-server"])
+        if !killResult.succeeded {
+            throw TailDroidError.adbCommandFailed(
+                command: "kill-server",
+                stderr: nonEmptyDetail(killResult)
+            )
+        }
+
+        let startResult = try await runADB(["start-server"])
+        if !startResult.succeeded {
+            throw TailDroidError.adbCommandFailed(
+                command: "start-server",
+                stderr: nonEmptyDetail(startResult)
+            )
+        }
+    }
+
+    public func getBatteryInfo(target: String) async throws -> DeviceBatteryInfo? {
+        let result = try await runADB(["-s", target, "shell", "dumpsys", "battery"])
+        if !result.succeeded {
+            throw mappedADBError(
+                target: target,
+                command: "shell dumpsys battery",
+                result: result
+            )
+        }
+        return Self.parseBatteryInfo(from: result.stdout)
+    }
+
+    /// Parses `dumpsys battery` output into `DeviceBatteryInfo`.
+    public static func parseBatteryInfo(from output: String) -> DeviceBatteryInfo? {
+        var level: Int?
+        var isCharging = false
+        var temperatureC: Double?
+
+        for rawLine in output.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let colonIndex = line.firstIndex(of: ":") else { continue }
+            let key = line[..<colonIndex]
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+            let value = line[line.index(after: colonIndex)...]
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+
+            switch key {
+            case "level":
+                level = Int(value)
+            case "ac powered", "usb powered", "wireless powered":
+                if value.lowercased() == "true" {
+                    isCharging = true
+                }
+            case "status":
+                if Int(value) == 2 {
+                    isCharging = true
+                }
+            case "temperature":
+                if let rawTemp = Double(value) {
+                    temperatureC = rawTemp / 10.0
+                }
+            default:
+                break
+            }
+        }
+
+        guard let parsedLevel = level else {
+            return nil
+        }
+        return DeviceBatteryInfo(
+            level: parsedLevel,
+            isCharging: isCharging,
+            temperatureC: temperatureC
+        )
+    }
+
+    public func fetchNotifications(target: String) async throws -> [AndroidNotification] {
+        let primaryResult = try await runADB([
+            "-s", target, "shell", "dumpsys", "notification", "--noredact"
+        ])
+
+        let output: String
+        if primaryResult.succeeded,
+           !primaryResult.stdout.lowercased().contains("unknown option") {
+            output = primaryResult.stdout
+        } else {
+            let fallbackResult = try await runADB([
+                "-s", target, "shell", "dumpsys", "notification"
+            ])
+            if !fallbackResult.succeeded {
+                throw mappedADBError(
+                    target: target,
+                    command: "shell dumpsys notification",
+                    result: fallbackResult
+                )
+            }
+            output = fallbackResult.stdout
+        }
+
+        return Self.parseNotifications(from: output)
+    }
+
+    /// Parses `NotificationRecord(` entries from `dumpsys notification` output.
+    public static func parseNotifications(from output: String) -> [AndroidNotification] {
+        var notifications: [AndroidNotification] = []
+        var seenIDs: Set<String> = []
+
+        var inRecord = false
+        var currentID: String?
+        var currentPackage: String?
+        var currentTitle = ""
+        var currentText = ""
+        var currentPostTime: Date?
+
+        func flushCurrentRecord() {
+            guard inRecord,
+                  let id = currentID, !id.isEmpty,
+                  let pkg = currentPackage, !pkg.isEmpty else {
+                return
+            }
+            let trimmedTitle = currentTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmedText = currentText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedTitle.isEmpty || !trimmedText.isEmpty else {
+                return
+            }
+            guard seenIDs.insert(id).inserted else {
+                return
+            }
+            notifications.append(
+                AndroidNotification(
+                    id: id,
+                    packageName: pkg,
+                    title: trimmedTitle,
+                    text: trimmedText,
+                    postTime: currentPostTime
+                )
+            )
+        }
+
+        for rawLine in output.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.isEmpty { continue }
+
+            if line.contains("NotificationRecord(") {
+                flushCurrentRecord()
+                inRecord = true
+                currentID = nil
+                currentPackage = nil
+                currentTitle = ""
+                currentText = ""
+                currentPostTime = nil
+
+                if let pkg = extractTokenValue(prefix: "pkg=", in: line) {
+                    currentPackage = pkg
+                }
+                if let key = extractTokenValue(prefix: "key=", in: line) {
+                    currentID = key.hasSuffix(":") ? String(key.dropLast()) : key
+                }
+                continue
+            }
+
+            guard inRecord else { continue }
+
+            if currentPackage == nil, line.hasPrefix("pkg=") {
+                currentPackage = String(line.dropFirst("pkg=".count))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            } else if currentID == nil, line.hasPrefix("key=") {
+                let rawKey = String(line.dropFirst("key=".count))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                currentID = rawKey.hasSuffix(":") ? String(rawKey.dropLast()) : rawKey
+            } else if line.hasPrefix("postTime="),
+                      let ms = Double(line.dropFirst("postTime=".count).trimmingCharacters(in: .whitespacesAndNewlines)),
+                      ms > 0 {
+                currentPostTime = Date(timeIntervalSince1970: ms / 1000.0)
+            } else if line.hasPrefix("android.title=") {
+                currentTitle = extractNotificationExtraValue(from: line, key: "android.title=")
+            } else if line.hasPrefix("android.text=") {
+                currentText = extractNotificationExtraValue(from: line, key: "android.text=")
+            }
+        }
+
+        flushCurrentRecord()
+        return notifications
+    }
+
+    public func listInstalledPackages(target: String) async throws -> [String] {
+        let result = try await runADB(["-s", target, "shell", "pm", "list", "packages", "-3"])
+        if !result.succeeded {
+            throw mappedADBError(
+                target: target,
+                command: "shell pm list packages -3",
+                result: result
+            )
+        }
+
+        return result.stdout
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .compactMap { line -> String? in
+                guard !line.isEmpty else { return nil }
+                if line.hasPrefix("package:") {
+                    let pkg = String(line.dropFirst("package:".count))
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    return pkg.isEmpty ? nil : pkg
+                }
+                return line
+            }
+            .sorted()
+    }
+
+    public func launchApp(target: String, packageName: String) async throws {
+        let isValidPackage = !packageName.isEmpty && packageName.allSatisfy { char in
+            char.isASCII && (char.isLetter || char.isNumber || char == "." || char == "_")
+        }
+        guard isValidPackage else {
+            throw TailDroidError.invalidInput(
+                field: "packageName",
+                reason: "Package name must contain only alphanumeric characters, dots, or underscores."
+            )
+        }
+
+        let result = try await runADB([
+            "-s", target, "shell", "monkey",
+            "-p", packageName,
+            "-c", "android.intent.category.LAUNCHER",
+            "1"
+        ])
+        if !result.succeeded {
+            throw mappedADBError(
+                target: target,
+                command: "shell monkey -p \(packageName)",
+                result: result
+            )
+        }
+    }
+
+    public func reversePort(target: String, remotePort: Int, localPort: Int) async throws {
+        let result = try await runADB([
+            "-s", target, "reverse", "tcp:\(remotePort)", "tcp:\(localPort)"
+        ])
+        if !result.succeeded {
+            throw mappedADBError(
+                target: target,
+                command: "reverse tcp:\(remotePort) tcp:\(localPort)",
+                result: result
+            )
+        }
+    }
+
+    public func removeReversePort(target: String, remotePort: Int) async throws {
+        let result = try await runADB([
+            "-s", target, "reverse", "--remove", "tcp:\(remotePort)"
+        ])
+        if !result.succeeded {
+            throw mappedADBError(
+                target: target,
+                command: "reverse --remove tcp:\(remotePort)",
+                result: result
+            )
+        }
+    }
+
+    public func startMicInjector(target: String, dexURL: URL, port: Int) async throws -> Int32 {
+        guard FileManager.default.fileExists(atPath: dexURL.path) else {
+            throw TailDroidError.invalidInput(
+                field: "micHelperDEX",
+                reason: "Missing mic helper DEX at \(dexURL.path)."
+            )
+        }
+        let remoteDex = "/data/local/tmp/taildroid-mic.dex"
+        try await pushFile(target: target, localURL: dexURL, remotePath: remoteDex)
+        return try processRunner.spawn(
+            executable: adbPath,
+            arguments: [
+                "-s", target,
+                "shell",
+                "CLASSPATH=\(remoteDex) app_process / com.taildroid.MicInjector \(port)"
+            ]
+        )
+    }
+
+    public func stopMicInjector(pid: Int32) {
+        if pid > 0, processRunner.isProcessRunning(pid: pid) {
+            processRunner.terminateProcess(pid: pid)
+        }
+    }
+
+    public func placeCall(target: String, phoneNumber: String) async throws {
+        let sanitized = Self.sanitizePhoneNumber(phoneNumber)
+        guard !sanitized.isEmpty else {
+            throw TailDroidError.invalidInput(
+                field: "Phone Number",
+                reason: "Enter a valid phone number (digits, +, *, #)."
+            )
+        }
+        let encoded = sanitized.replacingOccurrences(of: "#", with: "%23")
+        let result = try await runADB([
+            "-s", target, "shell", "am", "start",
+            "-a", "android.intent.action.CALL",
+            "-d", "tel:\(encoded)"
+        ])
+        if !result.succeeded {
+            throw mappedADBError(target: target, command: "am start ACTION_CALL", result: result)
+        }
+    }
+
+    public func endCall(target: String) async throws {
+        let result = try await runADB([
+            "-s", target, "shell", "input", "keyevent", "6"
+        ])
+        if !result.succeeded {
+            throw mappedADBError(target: target, command: "input keyevent 6 (ENDCALL)", result: result)
+        }
+    }
+
+    public static func sanitizePhoneNumber(_ raw: String) -> String {
+        let allowed = CharacterSet(charactersIn: "+0123456789*#")
+        return String(raw.unicodeScalars.filter { allowed.contains($0) })
+    }
+
+    // MARK: - Helpers
+
+    private func runADB(
+        _ arguments: [String],
+        timeout: TimeInterval? = nil
+    ) async throws -> ProcessResult {
+        try await processRunner.run(
+            executable: adbPath,
+            arguments: arguments,
+            timeout: timeout ?? defaultTimeout
+        )
+    }
+
+    private func nonEmptyDetail(_ result: ProcessResult) -> String {
+        let err = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !err.isEmpty { return err }
+        let out = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !out.isEmpty { return out }
+        return "exit code \(result.exitCode)"
+    }
+
+    private func mappedADBError(
+        target: String,
+        command: String,
+        result: ProcessResult
+    ) -> TailDroidError {
+        let combined = "\(result.stdout) \(result.stderr)".lowercased()
+        if combined.contains("unauthorized") {
+            return .adbUnauthorized(serial: target)
+        }
+        if combined.contains("offline") {
+            return .adbDeviceOffline(serial: target)
+        }
+        if combined.contains("not found") || combined.contains("no devices") {
+            return .adbDeviceNotFound(target: target)
+        }
+        return .adbCommandFailed(command: command, stderr: nonEmptyDetail(result))
+    }
+
+    private static func shellQuote(_ value: String) -> String {
+        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    /// Extracts quoted UTF-16 characters from Android `service call` Parcel dumps.
+    private static func parseServiceCallParcelString(_ output: String) -> String? {
+        var collected = ""
+        let lines = output.components(separatedBy: .newlines)
+        for line in lines {
+            guard let firstQuote = line.firstIndex(of: "'"),
+                  let lastQuote = line.lastIndex(of: "'"),
+                  firstQuote < lastQuote else {
+                continue
+            }
+            let chunk = line[line.index(after: firstQuote)..<lastQuote]
+            collected.append(contentsOf: chunk)
+        }
+        let cleaned = collected
+            .replacingOccurrences(of: ".", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? nil : cleaned
+    }
+
+    private static func extractTokenValue(prefix: String, in line: String) -> String? {
+        for token in line.split(whereSeparator: \.isWhitespace) {
+            let tokenStr = String(token)
+            if tokenStr.hasPrefix(prefix) {
+                let value = String(tokenStr.dropFirst(prefix.count))
+                return value.isEmpty ? nil : value
+            }
+        }
+        return nil
+    }
+
+    private static func extractNotificationExtraValue(from line: String, key: String) -> String {
+        let raw = String(line.dropFirst(key.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        if raw == "null" {
+            return ""
+        }
+        if let openParen = raw.firstIndex(of: "("),
+           let closeParen = raw.lastIndex(of: ")"),
+           openParen < closeParen {
+            let typePrefix = raw[..<openParen].trimmingCharacters(in: .whitespacesAndNewlines)
+            if typePrefix == "String" || typePrefix == "SpannableString" || typePrefix == "CharSequence" {
+                return String(raw[raw.index(after: openParen)..<closeParen])
+            }
+        }
+        return raw
+    }
+}
+
+private extension String {
+    func valueAfterPrefix(_ prefix: String) -> String? {
+        guard hasPrefix(prefix) else { return nil }
+        let value = String(dropFirst(prefix.count))
+        return value.isEmpty ? nil : value
+    }
+}

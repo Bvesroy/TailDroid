@@ -1,0 +1,9 @@
+.DS_Store
+.build/
+build/
+android-mic-helper/build/
+*.xcodeproj
+xcuserdata/
+*.xcuserstate
+*.swp
+*~
