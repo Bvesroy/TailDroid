@@ -753,19 +753,57 @@ public struct ADBClient: ADBServicing, Sendable {
     }
 
     public static func parseCallState(from output: String) -> IncomingCallState {
-        var callState = 0
-        var incomingNumber: String?
+        var bestState = 0
+        var ringingNumber: String?
+        var fallbackNumber: String?
+        var slotIsRinging = false
+        var slotNumber: String?
+
         for rawLine in output.split(whereSeparator: \.isNewline) {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
-            if line.hasPrefix("mCallState="),
-               let value = Int(line.replacingOccurrences(of: "mCallState=", with: "")) {
-                callState = value
+            if line.hasPrefix("Phone Id=") {
+                slotIsRinging = false
+                slotNumber = nil
+            } else if line.hasPrefix("mCallState="),
+                      let value = Int(line.replacingOccurrences(of: "mCallState=", with: "")) {
+                if value == 1 {
+                    bestState = 1
+                    slotIsRinging = true
+                    if let slotNumber, ringingNumber == nil {
+                        ringingNumber = slotNumber
+                    }
+                } else if value == 2, bestState == 0 {
+                    bestState = 2
+                }
+            } else if line.hasPrefix("mRingingCallState="),
+                      let value = Int(line.replacingOccurrences(of: "mRingingCallState=", with: "")),
+                      value > 0 {
+                bestState = 1
+                slotIsRinging = true
+                if let slotNumber, ringingNumber == nil {
+                    ringingNumber = slotNumber
+                }
+            } else if line.hasPrefix("mForegroundCallState="),
+                      let value = Int(line.replacingOccurrences(of: "mForegroundCallState=", with: "")),
+                      value > 0,
+                      bestState == 0 {
+                bestState = 2
             } else if line.hasPrefix("mCallIncomingNumber=") {
                 let num = line.replacingOccurrences(of: "mCallIncomingNumber=", with: "").trimmingCharacters(in: .whitespaces)
-                if !num.isEmpty { incomingNumber = num }
+                if !num.isEmpty {
+                    slotNumber = num
+                    if fallbackNumber == nil {
+                        fallbackNumber = num
+                    }
+                    if slotIsRinging, ringingNumber == nil {
+                        ringingNumber = num
+                    }
+                }
             }
         }
-        switch callState {
+
+        let incomingNumber = ringingNumber ?? fallbackNumber
+        switch bestState {
         case 1: return .ringing(number: incomingNumber)
         case 2: return .offhook
         default: return .idle

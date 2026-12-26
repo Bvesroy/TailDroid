@@ -577,7 +577,7 @@ public final class AppState: ObservableObject {
             placeCall: { [weak self] devID, number, macAudio in
                 guard let self else { return }
                 await self.startPhoneCall(for: devID, phoneNumber: number, useMacAudioAndMic: macAudio)
-                if let err = self.errorMessage {
+                if let err = self.errorMessage, self.activeCall == nil {
                     throw TailDroidError.adbCommandFailed(command: "placeCall", stderr: err)
                 }
             },
@@ -598,13 +598,31 @@ public final class AppState: ObservableObject {
         callPollingTask?.cancel()
         callPollingTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 3_500_000_000)
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
                 guard let self, let device = self.selectedDevice, self.selectedState.isConnected else {
                     continue
                 }
                 if let state = try? await self.connectionManager.fetchCallState(deviceID: device.id) {
-                    if state != self.incomingCallState {
+                    let previousState = self.incomingCallState
+                    if state != previousState {
                         self.incomingCallState = state
+                        if case .ringing = state {
+                            switch previousState {
+                            case .ringing:
+                                break
+                            default:
+                                self.showDialer()
+                            }
+                        }
+                    }
+                    if state == .idle,
+                       let call = self.activeCall,
+                       Date().timeIntervalSince(call.startedAt) > 8,
+                       !self.callScheduler.isRunning {
+                        self.activeCall = nil
+                        if self.isMacMicForwarding {
+                            await self.toggleMacMicForwarding(for: device.id)
+                        }
                     }
                 }
             }

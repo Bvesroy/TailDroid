@@ -507,6 +507,11 @@ struct PhoneDialerView: View {
 
     private func autoDialQueueView(device: PairedDevice?, isConnected: Bool) -> some View {
         let scheduler = appState.callScheduler
+        let autoStartAtTimeIfNeeded = {
+            if viewState.scheduleMode == .atTime, !scheduler.isRunning, isConnected, let device {
+                appState.startCallQueue(for: device.id, useMacAudio: viewState.useMacAudioAndMic)
+            }
+        }
         let topRecs = CallRecommendationEngine.recommend(
             query: viewState.queueNumberInput,
             contacts: appState.contacts,
@@ -544,12 +549,14 @@ struct PhoneDialerView: View {
                             let date: Date? = viewState.scheduleMode == .atTime ? viewState.scheduledDate : nil
                             scheduler.enqueueResolved(viewState.queueNumberInput, contacts: appState.contacts, scheduledAt: date)
                             viewState.queueNumberInput = ""
+                            autoStartAtTimeIfNeeded()
                         }
 
                     Button {
                         let date: Date? = viewState.scheduleMode == .atTime ? viewState.scheduledDate : nil
                         scheduler.enqueueResolved(viewState.queueNumberInput, contacts: appState.contacts, scheduledAt: date)
                         viewState.queueNumberInput = ""
+                        autoStartAtTimeIfNeeded()
                     } label: {
                         Image(systemName: "plus.circle.fill")
                             .font(.system(size: 18))
@@ -580,6 +587,7 @@ struct PhoneDialerView: View {
                                         let date: Date? = viewState.scheduleMode == .atTime ? viewState.scheduledDate : nil
                                         scheduler.enqueue(phoneNumber: contact.number, label: contact.name, scheduledAt: date)
                                         viewState.queueNumberInput = ""
+                                        autoStartAtTimeIfNeeded()
                                     } label: {
                                         HStack(spacing: 8) {
                                             Image(systemName: "person.circle.fill")

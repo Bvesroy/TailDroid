@@ -115,7 +115,14 @@ public final class CallSchedulerEngine: ObservableObject {
             }
 
             while !Task.isCancelled {
-                guard let nextIdx = self.queue.firstIndex(where: { $0.status == .pending }) else {
+                let now = Date()
+                let nextIndex = self.queue.firstIndex(where: {
+                    $0.status == .pending && ($0.scheduledAt == nil || $0.scheduledAt! <= now)
+                }) ?? self.queue.indices
+                    .filter { self.queue[$0].status == .pending && self.queue[$0].scheduledAt != nil }
+                    .min { self.queue[$0].scheduledAt! < self.queue[$1].scheduledAt! }
+
+                guard let nextIdx = nextIndex else {
                     break
                 }
 

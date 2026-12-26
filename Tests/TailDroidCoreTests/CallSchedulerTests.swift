@@ -107,4 +107,25 @@ struct CallSchedulerTests {
         #expect(engine.queue[4].phoneNumber == "+15559990000")
         #expect(engine.queue[4].label == nil)
     }
+
+    @Test
+    func parseCallStateHandlesDualSimSlotsWithoutOverwritingActiveOrRinging() {
+        let ringingDualSimDump = """
+        Phone Id=0
+          mCallState=1
+          mCallIncomingNumber=+15551234567
+        Phone Id=1
+          mCallState=0
+          mCallIncomingNumber=
+        """
+        #expect(ADBClient.parseCallState(from: ringingDualSimDump) == .ringing(number: "+15551234567"))
+
+        let offhookDualSimDump = """
+        Phone Id=0
+          mCallState=2
+        Phone Id=1
+          mCallState=0
+        """
+        #expect(ADBClient.parseCallState(from: offhookDualSimDump) == .offhook)
+    }
 }
