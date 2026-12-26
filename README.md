@@ -1,92 +1,123 @@
-# TailDroid
+<div align="center">
 
-**TailDroid** is a native macOS menu-bar application and background daemon that mirrors and controls your Android devices over **USB**, **Local Wi-Fi**, or **Tailscale** using `adb` and `scrcpy`.
+# 📱 TailDroid
 
-It automates initial USB-to-wireless ADB onboarding, keeps wireless ADB connections warm in the background via a macOS `LaunchAgent`, enforces strict Tailscale/LAN-only network boundaries, and provides one-click screen mirroring, file transfer, clipboard sync, screenshots, and recording from the macOS menu bar.
+**Persistent, zero-terminal Android remote control, audio routing & calling for macOS — over USB, Local Wi-Fi, and Tailscale.**
 
----
+[![macOS 14+](https://img.shields.io/badge/macOS-14.0%2B-000000?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/Bvesroy/TailDroid)
+[![Swift 6](https://img.shields.io/badge/Swift-6.0-F05138?style=for-the-badge&logo=swift&logoColor=white)](https://swift.org)
+[![Tests](https://img.shields.io/badge/Tests-45%20Passing-2EA44F?style=for-the-badge&logo=checkmarx&logoColor=white)](Tests/TailDroidCoreTests)
+[![Release v1.0.0](https://img.shields.io/badge/Release-v1.0.0%20DMG-0A84FF?style=for-the-badge&logo=github)](https://github.com/Bvesroy/TailDroid/releases/tag/v1.0.0)
 
-## Features
+*Pair once over USB. Control your phone anywhere on your tailnet — with Metal-accelerated `scrcpy`, CoreAudio headphone routing, rootless `AudioPolicy` Mac mic injection, and a floating Phone Dialer.*
 
-- **Automatic Transport Priority**: Connects via **USB** first, falls back to **Local Wi-Fi**, and seamlessly switches to **Tailscale** when you are away from home.
-- **9-Step Guided Setup Wizard**: Walks you through USB detection, ADB authorization, Tailscale verification, wireless pairing (`adb pair` or `adb tcpip 5555`), `scrcpy` verification, and unplugged wireless testing.
-- **Background `LaunchAgent` (`TailDroidAgent`)**: Monitors macOS network changes (`NWPathMonitor`) and Tailscale peer state, maintaining `autoConnect` devices with jittered exponential backoff and zero aggressive polling loops.
-- **Process Deduplication**: Prevents duplicate `scrcpy` windows or concurrent connection storms for the same device target.
-- **Menu Bar Controls**: Adjust resolution (`maxSize`), frame rate (`maxFPS`), video bitrate (`videoBitRateMbps`), audio, stay-awake, screen-off mirroring, clipboard sync, file push/pull, screenshots, and screen recording per device.
-- **Encrypted Configuration**: Paired device profiles are encrypted at rest with `CryptoKit` AES-GCM (`devices.enc`, `0600`) using a 256-bit master key stored in the macOS Keychain.
-- **Security-First Remote Policy**: Blocks ADB connections to public IPv4/IPv6 addresses (restricting remote ADB to Tailscale CGNAT `100.64.0.0/10` / `fd7a:115c:a1e0::/48` and RFC1918 local networks) and verifies device identity (`ro.serialno` / `ro.product.model`).
-- **Honest Reboot Detection**: Detects Android reboots via `/proc/sys/kernel/random/boot_id` and port state, surfacing clear recovery instructions when Android resets wireless ADB.
+</div>
 
 ---
 
-## Prerequisites
+## ✨ Everything TailDroid Does
 
-- **macOS 14.0 (Sonoma) or later**
-- **Swift 6.0+** (or Xcode 16+) for building from source
-- **Homebrew** (recommended for installing CLI dependencies):
-  - `adb` (Android Platform Tools)
-  - `scrcpy`
-  - `tailscale` (CLI or Tailscale macOS app with CLI enabled)
+### 🚀 Seamless Connectivity & Background Automation
+- 🔌 **One-Time 9-Step Setup Wizard** — Guided USB onboarding (`adb devices` → auth → Tailscale peer check → `adb tcpip` / Wireless Debugging → `scrcpy` check → unplug & verify wireless).
+- 🔀 **Smart Transport Priority** — Automatically connects via **USB → Local Wi-Fi → Tailscale** and **upgrades live** without dropping your `scrcpy` session when a faster link appears.
+- 🧠 **Background `LaunchAgent` (`TailDroidAgent`)** — Watches macOS network transitions (`NWPathMonitor`) and Tailscale peers with jittered exponential backoff and zero duplicate processes.
+- 📡 **Direct P2P vs. DERP Relay Intelligence** — Shows live latency (`ms`) and `Direct` vs. `Relay` status, with a 1-click **Tailscale Saver (4 Mbps)** switch when relayed.
+- 🔋 **Battery & Thermal Guard** — Live battery %, charging indicator, and thermal warning (`>= 42°C`) right in the menu bar.
+- 🔄 **Honest Reboot Detection** — Detects Android reboots via `boot_id` and port state, surfacing clear recovery instructions (since unrooted Android resets wireless ADB on reboot).
 
-Install the required CLI tools with Homebrew:
+### 🖥️ Smooth Metal Mirroring & Display Control
+- ⚡ **Hardware-Accelerated `scrcpy` (Metal + H.265/HEVC)** — Zero video buffering (`--video-buffer=0`), `--render-driver=metal`, `--no-mipmaps`, and `i-frame-interval=1` for crisp, low-latency wireless control.
+- 🎛️ **One-Click Performance Profiles** — **Ultra Smooth** (`90fps / 1280p`), **Balanced** (`60fps / 1600p`), **Sharp** (`60fps / 1920p`), and **Tailscale Saver** (`60fps / 1080p / 4M`).
+- 🎬 **3 Stream Modes** — **Mirror** (Screen + Audio), **Audio Only** (`--no-video`), and **Camera** (`--video-source=camera` webcam mode).
+- 📌 **Always on Top** (`--always-on-top`) — Pin your phone screen above every macOS window.
+- ⌨️ **Global Hotkeys** — **`⌘⇧P`** toggles your phone screen; **`⌘⇧C`** opens the Phone Dialer from anywhere.
+
+### 🎧 Headphone Audio, Mac Mic Bridge & Phone Dialer
+- 🎧 **Mac Headphone & Mic Selector** — Pick any CoreAudio output (AirPods, headphones, USB DAC) and microphone input directly from the **Audio** tab.
+- 🔊 **All 11 `scrcpy` Audio Sources + Fallback** — `Device Output`, `App Playback` (`--audio-dup`), `Phone Mic` variants, `Voice Call (Downlink/Uplink)`, and `Voice Performance`, with **Opus / AAC / FLAC / Raw PCM**, bitrate (`64K–256K`), `>= 100 ms` wireless jitter buffer, and automatic fallback.
+- 🎙️ **Rootless Mac Mic → Android (`AudioPolicy` DEX)** — Streams 48 kHz Int16 mono PCM over `adb reverse tcp:28765` into Android 13–15's `AudioPolicy` loopback mix (`taildroid-mic.dex`), injecting your Mac mic into **Voice Recorder & VoIP apps** without root. *(Cellular SIM baseband calls still require Bluetooth HFP or USB-C.)*
+- 📞 **Phone Dialer & Active Call Screen (`⌘⇧C`)** — Tactile 12-key keypad that dials without sharing the screen, then transitions into an **Active Call Screen** with **Mute**, **Hold**, **Record**, **Video Call**, **Add Call**, **Call Notes** (saved to `Documents/TailDroid/CallNotes`), **Keypad**, and **End Call**.
+
+### 🛠️ Continuity, Hardware Controls & Security
+- 📱 **Instant Hardware Controls** — **Wake/Lock**, **Vol - / Vol + / Mute**, **Back / Home / Recents**, **Auto-Rotate**, and **Restart ADB**.
+- 📦 **Drag-and-Drop APK Install & File Transfer** — Drop `.apk` files to run `adb install -r`, or drop any file to push to `/sdcard/Download/`.
+- 📌 **Pinned App Launcher** — Pin your favorite Android apps (`pm list packages -3`) for 1-tap launching.
+- 📋 **Two-Way Auto Clipboard Sync & Notification Mirroring** — Syncs macOS ↔ Android clipboards and mirrors Android notifications as native macOS alerts (click to open screen).
+- 📸 **1-Click Screenshot & Screen Recording** — Saves lossless PNG screenshots and `.mp4` recordings.
+- 🔐 **Security & Touch ID Lock** — `AES-GCM` encrypted device config (`0600`) backed by macOS Keychain, strict Tailscale/LAN-only IP validation (never exposes port `5555` publicly), `ro.serialno` identity verification, and optional **Touch ID / Passcode Lock** before opening the screen.
+
+---
+
+## 🗺️ Architecture & Audio Pipeline
+
+```mermaid
+flowchart LR
+    Mac["💻 macOS Menu Bar (TailDroid)\n+ LaunchAgent (TailDroidAgent)"]
+    TS["🌐 Tailscale / Local Wi-Fi / USB\n(CGNAT 100.64.0.0/10 & RFC1918 Only)"]
+    ADB["🔌 ADB Server\n(Identity + Boot ID + KeyEvents)"]
+    SC["🖥️ scrcpy 5.1 (Metal / HEVC)\nVideo + Voice-Call-Downlink Audio"]
+    MIC["🎙️ MacMicStreamer (48kHz PCM)\nadb reverse tcp:28765 -> AudioPolicy DEX"]
+    Phone["📱 Android 13–15 Device\n(Unrooted)"]
+
+    Mac --> TS --> ADB --> Phone
+    Mac <--> SC <--> Phone
+    Mac --> MIC --> Phone
+```
+
+---
+
+## ⌨️ Global Shortcuts
+
+| Shortcut | Action |
+| :--- | :--- |
+| **`⌘ ⇧ P`** | Toggle **Open / Close Phone Screen** (`scrcpy`) |
+| **`⌘ ⇧ C`** | Open **Phone Dialer & Active Call Screen** (headless, no screen share) |
+
+---
+
+## 📦 Quick Install
+
+### Option 1: Download the Signed `.dmg`
+Grab **`TailDroid-1.0.0.dmg`** from [GitHub Releases](https://github.com/Bvesroy/TailDroid/releases/tag/v1.0.0), drag **TailDroid.app** to `/Applications`, and install CLI dependencies:
 
 ```bash
 brew install android-platform-tools scrcpy tailscale
 ```
 
-Ensure Tailscale is running and signed into the same tailnet on both your Mac and your Android device.
-
----
-
-## Quick Start
-
-1. **Build and install** TailDroid:
-   ```bash
-   ./scripts/build_app.sh
-   ./scripts/install.sh
-   ```
-2. **Launch `TailDroid.app`** from `/Applications/TailDroid.app` (or `~/Applications/TailDroid.app`).
-3. **Connect your Android phone via USB** with **USB Debugging** enabled in Android Developer Options.
-4. Click the **TailDroid** icon in the macOS menu bar and run the **9-Step Setup Wizard** to pair your device over Tailscale.
-5. **Unplug the USB cable** when prompted and click **Open Screen** to mirror your Android device wirelessly from anywhere on your tailnet.
-
----
-
-## Building & Installing
-
-### Build the macOS `.app` Bundle
+### Option 2: Build & Install from Source
 
 ```bash
-./scripts/build_app.sh
-```
-
-This compiles `TailDroidApp` and `TailDroidAgent` in release mode (`swift build -c release`), assembles `build/TailDroid.app` (`Contents/MacOS/TailDroid`, `Contents/MacOS/TailDroidAgent`, `Contents/Info.plist`), and applies an ad-hoc signature (`codesign --force --deep --sign -`).
-
-### Install App and `LaunchAgent`
-
-```bash
+git clone https://github.com/Bvesroy/TailDroid.git
+cd TailDroid
 ./scripts/install.sh
 ```
 
-The installer verifies `adb`, `scrcpy`, and `tailscale` availability, copies `TailDroid.app` into `/Applications/TailDroid.app` (or `~/Applications/TailDroid.app` if non-root), and installs the `com.taildroid.agent` `LaunchAgent` into `~/Library/LaunchAgents/`.
-
----
-
-## Running Tests
-
-Run the SwiftPM unit test suite:
+To build only the `.app` bundle or `.dmg` installer:
 
 ```bash
-swift test
+./scripts/build_app.sh      # Outputs build/TailDroid.app
+./scripts/package_dmg.sh    # Outputs build/TailDroid-1.0.0.dmg
 ```
-
-> **Note:** Unit tests for encrypted storage use an in-memory key provider (`InMemoryKeyProvider`) so running `swift test` does not modify your macOS Keychain.
 
 ---
 
-## Documentation
+## 🧪 Automated Tests
 
-- [User Guide](docs/USER_GUIDE.md) — 9-step Setup Wizard walkthrough, Menu Bar controls, and troubleshooting.
-- [Architecture](docs/ARCHITECTURE.md) — System topology, transport priority, `LaunchAgent` orchestration, process lifecycle, and encrypted storage.
-- [Security](docs/SECURITY.md) — Tailscale-only remote ADB policy, AES-GCM + Keychain protection, device identity checks, and pairing revocation.
-- [Reboot Limitations](docs/REBOOT_LIMITATIONS.md) — Why unrooted Android wireless ADB does not survive reboots, how TailDroid detects reboots, and recovery steps.
+45 Swift Testing unit & integration tests across 9 suites verify security boundaries, AES-GCM tamper detection, 9-step USB onboarding, transport upgrades, reboot detection, backoff limits, `scrcpy` fallback, and ADB call/mic commands:
+
+```bash
+swift test --filter TailDroidCoreTests
+```
+
+---
+
+## 📚 Documentation
+
+| Guide | Description |
+| :--- | :--- |
+| [User Guide](docs/USER_GUIDE.md) | 9-step Setup Wizard walkthrough, Menu Bar tabs & troubleshooting |
+| [Architecture](docs/ARCHITECTURE.md) | System topology, transport priority, `LaunchAgent` & process deduplication |
+| [Security](docs/SECURITY.md) | Tailscale/LAN IP enforcement, `CryptoKit` Keychain storage & identity checks |
+| [Reboot Limitations](docs/REBOOT_LIMITATIONS.md) | Why unrooted wireless ADB resets on Android reboot & how TailDroid recovers |
+| [Roadmap](docs/ROADMAP.md) | 4-phase feature roadmap (Phases 1–4 completed) |
+| [Release Checklist](docs/RELEASE_CHECKLIST.md) | Pre-release test, `.icns`, `.app`, and `.dmg` verification steps |
