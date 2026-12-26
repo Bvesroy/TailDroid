@@ -8,10 +8,25 @@ final class DialerPanelController {
     static let shared = DialerPanelController()
 
     private var panel: NSPanel?
+    private var currentAlwaysOnTop: Bool = true
+    private var workspaceObserver: NSObjectProtocol?
 
-    private init() {}
+    private init() {
+        workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.currentAlwaysOnTop, let panel = self.panel, panel.isVisible else { return }
+                panel.level = .statusBar
+                panel.orderFrontRegardless()
+            }
+        }
+    }
 
     func show(appState: AppState, alwaysOnTop: Bool) {
+        currentAlwaysOnTop = alwaysOnTop
         let panel = ensurePanel(appState: appState)
         applyAlwaysOnTop(alwaysOnTop, to: panel)
 
@@ -38,15 +53,21 @@ final class DialerPanelController {
     }
 
     func updateAlwaysOnTop(_ alwaysOnTop: Bool) {
+        currentAlwaysOnTop = alwaysOnTop
         guard let panel else { return }
         applyAlwaysOnTop(alwaysOnTop, to: panel)
     }
 
     private func applyAlwaysOnTop(_ alwaysOnTop: Bool, to panel: NSPanel) {
-        panel.level = alwaysOnTop ? .floating : .normal
+        panel.isFloatingPanel = alwaysOnTop
+        panel.hidesOnDeactivate = false
+        panel.level = alwaysOnTop ? .statusBar : .normal
         panel.collectionBehavior = alwaysOnTop
-            ? [.canJoinAllSpaces, .fullScreenAuxiliary]
+            ? [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
             : [.managed]
+        if alwaysOnTop && panel.isVisible {
+            panel.orderFrontRegardless()
+        }
     }
 
     private func ensurePanel(appState: AppState) -> NSPanel {
