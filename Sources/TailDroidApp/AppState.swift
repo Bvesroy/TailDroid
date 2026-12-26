@@ -31,6 +31,7 @@ public final class AppState: ObservableObject {
     public let notificationMirrorService: NotificationMirrorService
     public let clipboardSyncWatcher: ClipboardSyncWatcher
     public let macMicStreamer = MacMicStreamer()
+    public let callScheduler = CallSchedulerEngine()
 
     @Published public var selectedDeviceID: UUID?
     @Published public var recoveryDeviceID: UUID?
@@ -146,6 +147,13 @@ public final class AppState: ObservableObject {
         manager.startMonitoring()
         syncContinuityServices()
         startIncomingCallPolling()
+
+        callScheduler.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.objectWillChange.send()
+            }
+            .store(in: &cancellables)
     }
 
     deinit {
@@ -363,6 +371,7 @@ public final class AppState: ObservableObject {
             macMicStreamer.isMuted = false
             activeCall = nil
             incomingCallState = .idle
+            callScheduler.notifyLocalHangup()
             statusMessage = "Call ended."
         } catch {
             activeCall = nil
@@ -472,6 +481,31 @@ public final class AppState: ObservableObject {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    public func startCallQueue(for deviceID: UUID, useMacAudio: Bool) {
+        clearFeedback()
+        callScheduler.start(
+            deviceID: deviceID,
+            useMacAudio: useMacAudio,
+            placeCall: { [weak self] devID, number, macAudio in
+                guard let self else { return }
+                await self.startPhoneCall(for: devID, phoneNumber: number, useMacAudioAndMic: macAudio)
+                if let err = self.errorMessage {
+                    throw TailDroidError.adbCommandFailed(command: "placeCall", stderr: err)
+                }
+            },
+            fetchCallState: { [weak self] devID in
+                guard let self else { return .idle }
+                return (try? await self.connectionManager.fetchCallState(deviceID: devID)) ?? .idle
+            }
+        )
+        statusMessage = "Auto-dialer queue started."
+    }
+
+    public func stopCallQueue() {
+        callScheduler.stop()
+        statusMessage = "Auto-dialer queue stopped."
     }
 
     private func startIncomingCallPolling() {

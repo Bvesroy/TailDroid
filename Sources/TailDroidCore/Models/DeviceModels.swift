@@ -206,6 +206,52 @@ public enum IncomingCallState: Sendable, Equatable, Hashable {
     case offhook
 }
 
+/// Lifecycle status of a queued/scheduled outbound call.
+public enum ScheduledCallStatus: Sendable, Codable, Equatable, Hashable {
+    case pending
+    case waitingForTime
+    case dialing
+    case inCall
+    case completed
+    case failed(String)
+    case cancelled
+
+    public var displayName: String {
+        switch self {
+        case .pending: return "Queued"
+        case .waitingForTime: return "Scheduled"
+        case .dialing: return "Dialing"
+        case .inCall: return "In Call"
+        case .completed: return "Done"
+        case .failed: return "Failed"
+        case .cancelled: return "Cancelled"
+        }
+    }
+}
+
+/// Outbound call item in the automated call queue.
+public struct ScheduledCallItem: Sendable, Codable, Equatable, Hashable, Identifiable {
+    public let id: UUID
+    public var phoneNumber: String
+    public var label: String?
+    public var scheduledAt: Date?
+    public var status: ScheduledCallStatus
+
+    public init(
+        id: UUID = UUID(),
+        phoneNumber: String,
+        label: String? = nil,
+        scheduledAt: Date? = nil,
+        status: ScheduledCallStatus = .pending
+    ) {
+        self.id = id
+        self.phoneNumber = phoneNumber
+        self.label = label
+        self.scheduledAt = scheduledAt
+        self.status = status
+    }
+}
+
 /// Android audio capture source passed to `scrcpy --audio-source=...`.
 public enum ScrcpyAudioSource: String, Sendable, Codable, Equatable, Hashable, CaseIterable {
     case output = "output"

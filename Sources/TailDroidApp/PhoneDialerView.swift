@@ -3,6 +3,13 @@ import TailDroidCore
 
 @MainActor
 private final class PhoneDialerViewState: ObservableObject {
+    enum Tab: String, CaseIterable, Identifiable {
+        case keypad = "Keypad"
+        case queue = "Auto-Dial"
+        var id: String { rawValue }
+    }
+
+    @Published var selectedTab: Tab = .keypad
     @Published var phoneNumber: String = ""
     @Published var useMacAudioAndMic: Bool = true
     @Published var showNotes: Bool = false
@@ -11,6 +18,11 @@ private final class PhoneDialerViewState: ObservableObject {
     @Published var showDirectory: Bool = false
     @Published var noteText: String = ""
     @Published var addCallNumber: String = ""
+
+    // Auto-Dialer Queue inputs
+    @Published var queueNumberInput: String = ""
+    @Published var scheduleTimeEnabled: Bool = false
+    @Published var scheduledDate: Date = Date().addingTimeInterval(60)
 }
 
 struct PhoneDialerView: View {
@@ -33,7 +45,20 @@ struct PhoneDialerView: View {
             if let call = appState.activeCall {
                 activeCallView(call)
             } else {
-                dialerKeypadView
+                Picker("Mode", selection: $viewState.selectedTab) {
+                    ForEach(PhoneDialerViewState.Tab.allCases) { tab in
+                        Text(tab.rawValue).tag(tab)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+
+                switch viewState.selectedTab {
+                case .keypad:
+                    dialerKeypadView
+                case .queue:
+                    autoDialQueueView
+                }
             }
         }
         .padding(18)
@@ -575,6 +600,177 @@ struct PhoneDialerView: View {
         .padding(9)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.05)))
     }
+
+    // MARK: - Auto-Dialer Queue
+
+    private var autoDialQueueView: some View {
+        let device = appState.selectedDevice
+        let isConnected = appState.selectedState.isConnected
+        let scheduler = appState.callScheduler
+
+        return VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 7) {
+                Text("Add Numbers (comma or newline separated)")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+
+                HStack(spacing: 6) {
+                    TextField("+1555..., +1555...", text: $viewState.queueNumberInput)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12).monospacedDigit())
+
+                    Button("Add") {
+                        let date: Date? = viewState.scheduleTimeEnabled ? viewState.scheduledDate : nil
+                        scheduler.enqueueBulk(viewState.queueNumberInput, scheduledAt: date)
+                        viewState.queueNumberInput = ""
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(viewState.queueNumberInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+
+                Toggle("Schedule Time", isOn: $viewState.scheduleTimeEnabled)
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .font(.system(size: 11))
+
+                if viewState.scheduleTimeEnabled {
+                    DatePicker(
+                        "Call At",
+                        selection: $viewState.scheduledDate,
+                        in: Date()...,
+                        displayedComponents: [.date, .hourAndMinute]
+                    )
+                    .datePickerStyle(.compact)
+                    .font(.system(size: 11))
+                } else {
+                    Text("No time set -> auto-calls next number as soon as you hang up.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.045)))
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("Call Queue (\(scheduler.queue.count))")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if !scheduler.queue.isEmpty {
+                        Button("Clear Done") {
+                            scheduler.clearFinished()
+                        }
+                        .buttonStyle(.borderless)
+                        .font(.caption2)
+                    }
+                }
+
+                if scheduler.queue.isEmpty {
+                    Text("Queue is empty. Add numbers above to auto-dial.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.vertical, 18)
+                } else {
+                    ScrollView {
+                        VStack(spacing: 5) {
+                            ForEach(scheduler.queue) { item in
+                                HStack(spacing: 6) {
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(item.phoneNumber)
+                                            .font(.system(size: 12, weight: .medium).monospacedDigit())
+                                        if let scheduledAt = item.scheduledAt {
+                                            Text(Self.timeFormatter.string(from: scheduledAt))
+                                                .font(.system(size: 9.5))
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    Spacer()
+                                    statusTag(item.status.displayName, color: colorForQueueStatus(item.status))
+                                    if item.status == .pending {
+                                        Button {
+                                            scheduler.remove(id: item.id)
+                                        } label: {
+                                            Image(systemName: "xmark")
+                                                .font(.system(size: 9.5))
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.04)))
+                            }
+                        }
+                    }
+                    .frame(height: 125)
+                }
+            }
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.045)))
+
+            Toggle("Use Mac Mic & Headphones", isOn: $viewState.useMacAudioAndMic)
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .font(.system(size: 11))
+
+            HStack(spacing: 8) {
+                if scheduler.isRunning {
+                    Button {
+                        scheduler.skipCurrent()
+                    } label: {
+                        Label("Next", systemImage: "forward.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+
+                    Button {
+                        appState.stopCallQueue()
+                    } label: {
+                        Label("Stop", systemImage: "stop.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                } else {
+                    Button {
+                        guard let device else { return }
+                        appState.startCallQueue(for: device.id, useMacAudio: viewState.useMacAudioAndMic)
+                    } label: {
+                        Label("Start Auto-Dial Queue", systemImage: "play.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.green)
+                    .disabled(!isConnected || !scheduler.queue.contains(where: { $0.status == .pending }))
+                }
+            }
+            .controlSize(.small)
+
+            feedbackArea
+        }
+    }
+
+    private func colorForQueueStatus(_ status: ScheduledCallStatus) -> Color {
+        switch status {
+        case .pending: return .secondary
+        case .waitingForTime: return .blue
+        case .dialing, .inCall: return .green
+        case .completed: return .teal
+        case .failed: return .red
+        case .cancelled: return .orange
+        }
+    }
+
+    private static let timeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateStyle = .none
+        f.timeStyle = .short
+        return f
+    }()
 
     private func selectedOutputName(for device: PairedDevice) -> String {
         if let uid = device.preferences.preferredMacOutputUID,
