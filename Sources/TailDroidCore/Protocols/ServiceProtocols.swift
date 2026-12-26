@@ -63,6 +63,7 @@ public protocol ADBServicing: Sendable {
     func uninstallPackage(target: String, packageName: String) async throws
     func forceStopPackage(target: String, packageName: String) async throws
     func fetchLogcat(target: String, lines: Int) async throws -> String
+    func openRemoteFile(target: String, remotePath: String) async throws
 }
 
 public extension ADBServicing {
@@ -109,6 +110,8 @@ public extension ADBServicing {
     func forceStopPackage(target: String, packageName: String) async throws {}
 
     func fetchLogcat(target: String, lines: Int) async throws -> String { "" }
+
+    func openRemoteFile(target: String, remotePath: String) async throws {}
 }
 
 /// Interface to the local Tailscale daemon for peer discovery and reachability checks.

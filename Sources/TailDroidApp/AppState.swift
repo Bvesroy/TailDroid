@@ -39,6 +39,8 @@ public final class AppState: ObservableObject {
     @Published public var isLaunchAgentRunning: Bool = false
     @Published public var isGlobalHotkeyEnabled: Bool = true
     @Published public var isAutoClipboardSyncEnabled: Bool = false
+    @Published public var autoClipboardSyncEnabled: Bool = false
+    @Published public var autoOpenDroppedFiles: Bool = true
     @Published public var isScreenAuthRequired: Bool = false
     @Published public var isDialerAlwaysOnTop: Bool = true
     @Published public private(set) var isMacMicForwarding: Bool = false
@@ -65,8 +67,13 @@ public final class AppState: ObservableObject {
     nonisolated(unsafe) private var notificationPollingTask: Task<Void, Never>?
     nonisolated(unsafe) private var callPollingTask: Task<Void, Never>?
     nonisolated(unsafe) private var googleSyncTask: Task<Void, Never>?
+    nonisolated(unsafe) private var clipboardSyncTask: Task<Void, Never>?
+    private var lastSyncedClipboardText: String = ""
+    private var lastPasteboardChangeCount: Int = NSPasteboard.general.changeCount
     private static let globalHotkeyDefaultsKey = "com.taildroid.globalHotkeyEnabled"
     private static let autoClipboardDefaultsKey = "com.taildroid.autoClipboardSyncEnabled"
+    private static let autoClipboardSyncKey = "TailDroid.AutoClipboardSync"
+    private static let autoOpenDroppedFilesKey = "TailDroid.AutoOpenDroppedFiles"
     private static let requireScreenAuthDefaultsKey = "com.taildroid.requireScreenAuth"
     private static let dialerAlwaysOnTopDefaultsKey = "com.taildroid.dialerAlwaysOnTop"
 
@@ -113,6 +120,8 @@ public final class AppState: ObservableObject {
         let savedDialerOnTop = UserDefaults.standard.object(forKey: Self.dialerAlwaysOnTopDefaultsKey) as? Bool ?? true
         self.isGlobalHotkeyEnabled = savedHotkeyEnabled
         self.isAutoClipboardSyncEnabled = savedAutoClipboard
+        self.autoClipboardSyncEnabled = UserDefaults.standard.object(forKey: Self.autoClipboardSyncKey) as? Bool ?? false
+        self.autoOpenDroppedFiles = UserDefaults.standard.object(forKey: Self.autoOpenDroppedFilesKey) as? Bool ?? true
         self.isScreenAuthRequired = savedScreenAuth
         self.isDialerAlwaysOnTop = savedDialerOnTop
         self.selectedDeviceID = manager.devices.first?.id
@@ -159,6 +168,7 @@ public final class AppState: ObservableObject {
         startIncomingCallPolling()
         contacts = ContactsImportService.loadSavedContacts()
         startGoogleContactsAutoSyncLoop()
+        startClipboardSyncLoop()
 
         callScheduler.objectWillChange
             .receive(on: RunLoop.main)
@@ -172,6 +182,7 @@ public final class AppState: ObservableObject {
         notificationPollingTask?.cancel()
         callPollingTask?.cancel()
         googleSyncTask?.cancel()
+        clipboardSyncTask?.cancel()
     }
 
     // MARK: - Derived State
@@ -1236,6 +1247,9 @@ public final class AppState: ObservableObject {
                 } else {
                     let remotePath = "/sdcard/Download/\(url.lastPathComponent)"
                     try await connectionManager.pushFile(deviceID: deviceID, localURL: url, remotePath: remotePath)
+                    if autoOpenDroppedFiles {
+                        try? await connectionManager.openRemoteFile(deviceID: deviceID, remotePath: remotePath)
+                    }
                     pushedCount += 1
                 }
             }
@@ -1272,10 +1286,48 @@ public final class AppState: ObservableObject {
 
     public func setAutoClipboardSyncEnabled(_ enabled: Bool) {
         clearFeedback()
-        isAutoClipboardSyncEnabled = enabled
-        UserDefaults.standard.set(enabled, forKey: Self.autoClipboardDefaultsKey)
-        syncContinuityServices()
+        autoClipboardSyncEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: Self.autoClipboardSyncKey)
+        startClipboardSyncLoop()
         statusMessage = enabled ? "Auto clipboard sync enabled." : "Auto clipboard sync disabled."
+    }
+
+    public func setAutoOpenDroppedFiles(_ enabled: Bool) {
+        autoOpenDroppedFiles = enabled
+        UserDefaults.standard.set(enabled, forKey: Self.autoOpenDroppedFilesKey)
+    }
+
+    private func startClipboardSyncLoop() {
+        clipboardSyncTask?.cancel()
+        clipboardSyncTask = nil
+        guard autoClipboardSyncEnabled else { return }
+
+        clipboardSyncTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard !Task.isCancelled, let self else { break }
+                if let device = self.selectedDevice, self.selectedState.isConnected {
+                    let currentChangeCount = NSPasteboard.general.changeCount
+                    if currentChangeCount != self.lastPasteboardChangeCount {
+                        self.lastPasteboardChangeCount = currentChangeCount
+                        if let text = NSPasteboard.general.string(forType: .string),
+                           !text.isEmpty,
+                           text != self.lastSyncedClipboardText {
+                            self.lastSyncedClipboardText = text
+                            try? await self.connectionManager.syncClipboardToDevice(deviceID: device.id, text: text)
+                        }
+                    } else if let remoteText = try? await self.connectionManager.pullClipboardFromDevice(deviceID: device.id),
+                              !remoteText.isEmpty,
+                              remoteText != self.lastSyncedClipboardText,
+                              remoteText != NSPasteboard.general.string(forType: .string) {
+                        self.lastSyncedClipboardText = remoteText
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(remoteText, forType: .string)
+                        self.lastPasteboardChangeCount = NSPasteboard.general.changeCount
+                    }
+                }
+            }
+        }
     }
 
     public func setNotificationMirroringEnabled(_ enabled: Bool, for deviceID: UUID) async {

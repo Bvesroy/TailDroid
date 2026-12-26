@@ -1,5 +1,6 @@
 import SwiftUI
 import TailDroidCore
+import UniformTypeIdentifiers
 
 @MainActor
 private final class PhoneDialerViewState: ObservableObject {
@@ -36,6 +37,7 @@ private final class PhoneDialerViewState: ObservableObject {
     @Published var googleClientID: String = ""
     @Published var googleClientSecret: String = ""
     @Published var showManualGoogleToken: Bool = false
+    @Published var isDropTargeted: Bool = false
 }
 
 struct PhoneDialerView: View {
@@ -91,11 +93,61 @@ struct PhoneDialerView: View {
         .padding(16)
         .frame(width: 380)
         .background(.regularMaterial)
+        .overlay {
+            if viewState.isDropTargeted {
+                dropOverlay
+            }
+        }
+        .onDrop(of: [.fileURL], isTargeted: $viewState.isDropTargeted) { providers in
+            handleDrop(providers: providers)
+        }
         .onAppear {
             if let device = appState.selectedDevice, appState.selectedState.isConnected {
                 Task { await appState.refreshCallDirectory(for: device.id) }
             }
         }
+    }
+
+    private var dropOverlay: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(.ultraThinMaterial)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(
+                    Color.accentColor.opacity(0.75),
+                    style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])
+                )
+            VStack(spacing: 8) {
+                Image(systemName: "arrow.down.doc.fill")
+                    .font(.system(size: 26, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+                Text("Drop to send to Phone")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
+            }
+        }
+        .padding(8)
+        .allowsHitTesting(false)
+    }
+
+    private func handleDrop(providers: [NSItemProvider]) -> Bool {
+        guard let device = appState.selectedDevice,
+              appState.selectedState.isConnected,
+              !providers.isEmpty else {
+            return false
+        }
+        let deviceID = device.id
+        var handled = false
+        for provider in providers where provider.canLoadObject(ofClass: URL.self) {
+            handled = true
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                guard let url else { return }
+                Task { @MainActor in
+                    await appState.handleDroppedURLs([url], for: deviceID)
+                }
+            }
+        }
+        return handled
     }
 
     // MARK: - Header & Mode Switcher

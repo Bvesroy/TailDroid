@@ -197,6 +197,53 @@ public struct ADBClient: ADBServicing, Sendable {
         }
     }
 
+    public static func mimeType(forPath path: String) -> String {
+        switch URL(fileURLWithPath: path).pathExtension.lowercased() {
+        case "png":
+            return "image/png"
+        case "jpg", "jpeg":
+            return "image/jpeg"
+        case "webp":
+            return "image/webp"
+        case "gif":
+            return "image/gif"
+        case "mp4":
+            return "video/mp4"
+        case "mov", "m4v":
+            return "video/quicktime"
+        case "mp3":
+            return "audio/mpeg"
+        case "wav":
+            return "audio/wav"
+        case "m4a":
+            return "audio/mp4"
+        case "pdf":
+            return "application/pdf"
+        case "txt", "log", "md":
+            return "text/plain"
+        default:
+            return "*/*"
+        }
+    }
+
+    public func openRemoteFile(target: String, remotePath: String) async throws {
+        let quotedURI = Self.shellQuote("file://\(remotePath)")
+        let result = try await runADB(
+            [
+                "-s", target,
+                "shell", "am", "start",
+                "-a", "android.intent.action.VIEW",
+                "-d", quotedURI,
+                "-t", Self.mimeType(forPath: remotePath),
+                "--activity-clear-top"
+            ],
+            timeout: 15
+        )
+        if !result.succeeded {
+            throw mappedADBError(target: target, command: "openRemoteFile", result: result)
+        }
+    }
+
     public func captureScreenshot(target: String, outputURL: URL) async throws {
         let args = ["-s", target, "exec-out", "screencap", "-p"]
 

@@ -882,6 +882,14 @@ struct DeviceControlsView: View {
                 }
             }
             .disabled(!isConnected || appState.isPerformingAction)
+
+            Toggle("Auto Clipboard Sync (2-Way)", isOn: Binding(
+                get: { appState.autoClipboardSyncEnabled },
+                set: { appState.setAutoClipboardSyncEnabled($0) }
+            ))
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .font(.system(size: 11))
         }
         .padding(10)
         .modernCard()
@@ -953,6 +961,14 @@ struct DeviceControlsView: View {
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .stroke(Color.primary.opacity(0.08), lineWidth: 0.5)
             )
+
+            Toggle("Auto-Open Dropped Files on Phone", isOn: Binding(
+                get: { appState.autoOpenDroppedFiles },
+                set: { appState.setAutoOpenDroppedFiles($0) }
+            ))
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .font(.system(size: 11))
         }
         .padding(10)
         .modernCard()

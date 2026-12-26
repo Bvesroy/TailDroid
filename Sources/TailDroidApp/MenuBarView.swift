@@ -1,11 +1,13 @@
 import AppKit
 import SwiftUI
 import TailDroidCore
+import UniformTypeIdentifiers
 
 @MainActor
 private final class MenuBarViewState: ObservableObject {
     @Published var selectedTab: MenuBarView.DetailTab = .stream
     @Published var isRevokeConfirmationPresented = false
+    @Published var isDropTargeted = false
 }
 
 struct MenuBarView: View {
@@ -68,6 +70,52 @@ struct MenuBarView: View {
         }
         .padding(14)
         .frame(width: 392)
+        .overlay {
+            if viewState.isDropTargeted, appState.selectedDevice != nil, appState.selectedState.isConnected {
+                dropOverlay
+            }
+        }
+        .onDrop(of: [.fileURL], isTargeted: $viewState.isDropTargeted) { providers in
+            handleDrop(providers: providers)
+        }
+    }
+
+    private var dropOverlay: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(.ultraThinMaterial)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+            VStack(spacing: 8) {
+                Image(systemName: "arrow.down.doc.fill")
+                    .font(.system(size: 28, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+                Text("Drop to send to Phone (/sdcard/Download/)")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 16)
+            }
+        }
+        .padding(8)
+        .allowsHitTesting(false)
+    }
+
+    private func handleDrop(providers: [NSItemProvider]) -> Bool {
+        guard let device = appState.selectedDevice,
+              appState.selectedState.isConnected,
+              !providers.isEmpty else {
+            return false
+        }
+        let deviceID = device.id
+        for provider in providers where provider.canLoadObject(ofClass: URL.self) {
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                guard let url else { return }
+                Task { @MainActor in
+                    await appState.handleDroppedURLs([url], for: deviceID)
+                }
+            }
+        }
+        return true
     }
 
     // MARK: - Header

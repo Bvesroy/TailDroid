@@ -414,6 +414,11 @@ public final class ConnectionManager: ObservableObject {
         try await adb.pullFile(target: target, remotePath: remotePath, localURL: localURL)
     }
 
+    public func openRemoteFile(deviceID: UUID, remotePath: String) async throws {
+        let target = try activeTarget(for: deviceID)
+        try await adb.openRemoteFile(target: target, remotePath: remotePath)
+    }
+
     public func captureScreenshot(deviceID: UUID, outputURL: URL) async throws {
         let target = try activeTarget(for: deviceID)
         try await adb.captureScreenshot(target: target, outputURL: outputURL)

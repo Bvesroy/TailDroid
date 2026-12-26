@@ -82,4 +82,25 @@ struct PowerFeaturesTests {
         #expect(logs[1].id == "1781")
         #expect(logs[2].id == "1780")
     }
+
+    @Test
+    func adbClientMimeTypeMapping() {
+        #expect(ADBClient.mimeType(forPath: "/sdcard/DCIM/photo.png") == "image/png")
+        #expect(ADBClient.mimeType(forPath: "/sdcard/DCIM/photo.jpg") == "image/jpeg")
+        #expect(ADBClient.mimeType(forPath: "/sdcard/DCIM/photo.JPEG") == "image/jpeg")
+        #expect(ADBClient.mimeType(forPath: "/sdcard/DCIM/photo.webp") == "image/webp")
+        #expect(ADBClient.mimeType(forPath: "/sdcard/DCIM/anim.gif") == "image/gif")
+        #expect(ADBClient.mimeType(forPath: "/sdcard/Movies/clip.mp4") == "video/mp4")
+        #expect(ADBClient.mimeType(forPath: "/sdcard/Movies/clip.mov") == "video/quicktime")
+        #expect(ADBClient.mimeType(forPath: "/sdcard/Movies/clip.m4v") == "video/quicktime")
+        #expect(ADBClient.mimeType(forPath: "/sdcard/Music/song.mp3") == "audio/mpeg")
+        #expect(ADBClient.mimeType(forPath: "/sdcard/Music/sound.wav") == "audio/wav")
+        #expect(ADBClient.mimeType(forPath: "/sdcard/Music/voice.m4a") == "audio/mp4")
+        #expect(ADBClient.mimeType(forPath: "/sdcard/Download/doc.pdf") == "application/pdf")
+        #expect(ADBClient.mimeType(forPath: "/sdcard/Download/notes.txt") == "text/plain")
+        #expect(ADBClient.mimeType(forPath: "/sdcard/Download/app.log") == "text/plain")
+        #expect(ADBClient.mimeType(forPath: "/sdcard/Download/readme.md") == "text/plain")
+        #expect(ADBClient.mimeType(forPath: "/sdcard/Download/archive.bin") == "*/*")
+        #expect(ADBClient.mimeType(forPath: "/sdcard/Download/noext") == "*/*")
+    }
 }
