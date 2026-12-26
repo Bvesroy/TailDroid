@@ -70,6 +70,7 @@ public final class AppState: ObservableObject {
     nonisolated(unsafe) private var clipboardSyncTask: Task<Void, Never>?
     private var lastSyncedClipboardText: String = ""
     private var lastPasteboardChangeCount: Int = NSPasteboard.general.changeCount
+    private var preCallPreferencesByDevice: [UUID: DisplayPreferences] = [:]
     private static let globalHotkeyDefaultsKey = "com.taildroid.globalHotkeyEnabled"
     private static let autoClipboardDefaultsKey = "com.taildroid.autoClipboardSyncEnabled"
     private static let autoClipboardSyncKey = "TailDroid.AutoClipboardSync"
@@ -302,6 +303,9 @@ public final class AppState: ObservableObject {
                     if let outUID = device.preferences.preferredMacOutputUID, !outUID.isEmpty {
                         try? MacAudioRouter.setDefaultOutputDevice(uid: outUID)
                     }
+                    if device.preferences.streamMode != .audioOnly && preCallPreferencesByDevice[deviceID] == nil {
+                        preCallPreferencesByDevice[deviceID] = device.preferences
+                    }
                     var audioOnlyPrefs = device.preferences
                     audioOnlyPrefs.streamMode = .audioOnly
                     audioOnlyPrefs.audioEnabled = true
@@ -431,6 +435,7 @@ public final class AppState: ObservableObject {
             if isMacMicForwarding {
                 await toggleMacMicForwarding(for: deviceID)
             }
+            await restorePreCallStreamPreferences(for: deviceID)
             macMicStreamer.isMuted = false
             activeCall = nil
             incomingCallState = .idle
@@ -452,6 +457,9 @@ public final class AppState: ObservableObject {
                 if let device = devices.first(where: { $0.id == deviceID }) {
                     if let outUID = device.preferences.preferredMacOutputUID, !outUID.isEmpty {
                         try? MacAudioRouter.setDefaultOutputDevice(uid: outUID)
+                    }
+                    if device.preferences.streamMode != .audioOnly && preCallPreferencesByDevice[deviceID] == nil {
+                        preCallPreferencesByDevice[deviceID] = device.preferences
                     }
                     var audioOnlyPrefs = device.preferences
                     audioOnlyPrefs.streamMode = .audioOnly
@@ -984,11 +992,29 @@ public final class AppState: ObservableObject {
         await connectionManager.disconnect(deviceID: deviceID)
     }
 
+    private func restorePreCallStreamPreferences(for deviceID: UUID) async {
+        if let saved = preCallPreferencesByDevice.removeValue(forKey: deviceID) {
+            await scrcpyManager.stopAll()
+            await connectionManager.updatePreferences(deviceID: deviceID, preferences: saved)
+        } else if let device = devices.first(where: { $0.id == deviceID }), device.preferences.streamMode == .audioOnly {
+            var restored = device.preferences
+            restored.streamMode = .mirror
+            if restored.audioSource == .voiceCallDownlink {
+                restored.audioSource = .playback
+            }
+            await scrcpyManager.stopAll()
+            await connectionManager.updatePreferences(deviceID: deviceID, preferences: restored)
+        }
+    }
+
     public func openScreen(deviceID: UUID) async {
         clearFeedback()
         guard await authorizeScreenAccessIfRequired(for: deviceID) else { return }
         isPerformingAction = true
         defer { isPerformingAction = false }
+        if let device = devices.first(where: { $0.id == deviceID }), device.preferences.streamMode == .audioOnly {
+            await restorePreCallStreamPreferences(for: deviceID)
+        }
         do {
             try await connectionManager.openScreen(deviceID: deviceID, recordURL: nil)
             statusMessage = "Opened phone screen."
