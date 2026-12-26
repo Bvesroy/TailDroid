@@ -121,3 +121,16 @@ swift test --filter TailDroidCoreTests
 | [Reboot Limitations](docs/REBOOT_LIMITATIONS.md) | Why unrooted wireless ADB resets on Android reboot & how TailDroid recovers |
 | [Roadmap](docs/ROADMAP.md) | 4-phase feature roadmap (Phases 1–4 completed) |
 | [Release Checklist](docs/RELEASE_CHECKLIST.md) | Pre-release test, `.icns`, `.app`, and `.dmg` verification steps |
+
+---
+
+## 🙏 Credits & Acknowledgments
+
+TailDroid is built by **[Bhavesh (`Bvesroy`)](https://github.com/Bvesroy)** and stands on the shoulders of these open-source projects and tools:
+
+- **[`Genymobile/scrcpy`](https://github.com/Genymobile/scrcpy)** — Low-latency Android screen mirroring, audio forwarding (`--audio-source`), camera/audio-only modes, and the original `AudioPolicy` shell loopback discussion ([`scrcpy#3880`](https://github.com/Genymobile/scrcpy/issues/3880) by `yume-chan`).
+- **[Tailscale](https://tailscale.com)** — Zero-config private WireGuard mesh networking and peer discovery (`tailscale status` / `tailscale ping`).
+- **[Android Platform Tools (`adb`)](https://developer.android.com/tools/adb) & [Google R8/D8](https://r8.googlesource.com/r8)** — Device discovery, wireless debugging, `adb reverse` tunneling, and DEX compilation for `taildroid-mic.dex`.
+- **[`IndiTheo/VirtuMic`](https://github.com/IndiTheo/VirtuMic) & [`Otunchi523/VirtualSoundCard`](https://github.com/Otunchi523/VirtualSoundCard)** — Open-source references for rootless Android 13+ `AudioPolicy` / `RULE_MATCH_ATTRIBUTE_CAPTURE_PRESET` virtual microphone injection.
+- **Apple macOS Frameworks** — `SwiftUI`, `CryptoKit`, `Security` (Keychain), `CoreAudio`, `AVFoundation`, `Network` (`NWPathMonitor`), `LocalAuthentication`, `UserNotifications`, and `Carbon`.
+
