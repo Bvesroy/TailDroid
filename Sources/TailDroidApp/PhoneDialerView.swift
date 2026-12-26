@@ -9,19 +9,24 @@ private final class PhoneDialerViewState: ObservableObject {
         var id: String { rawValue }
     }
 
+    enum ScheduleMode: String, CaseIterable, Identifiable {
+        case afterHangup = "After Hangup"
+        case atTime = "At Time"
+        var id: String { rawValue }
+    }
+
     @Published var selectedTab: Tab = .keypad
     @Published var phoneNumber: String = ""
     @Published var useMacAudioAndMic: Bool = true
     @Published var showNotes: Bool = false
     @Published var showAddCall: Bool = false
     @Published var showInCallKeypad: Bool = false
-    @Published var showDirectory: Bool = false
     @Published var noteText: String = ""
     @Published var addCallNumber: String = ""
 
     // Auto-Dialer Queue inputs
     @Published var queueNumberInput: String = ""
-    @Published var scheduleTimeEnabled: Bool = false
+    @Published var scheduleMode: ScheduleMode = .afterHangup
     @Published var scheduledDate: Date = Date().addingTimeInterval(60)
 }
 
@@ -37,32 +42,34 @@ struct PhoneDialerView: View {
     ]
 
     var body: some View {
-        VStack(spacing: 10) {
-            if case let .ringing(caller) = appState.incomingCallState, let device = appState.selectedDevice {
+        let device = appState.selectedDevice
+        let isConnected = appState.selectedState.isConnected
+
+        VStack(spacing: 12) {
+            headerBar(device: device, isConnected: isConnected)
+
+            if case let .ringing(caller) = appState.incomingCallState, let device {
                 incomingCallBanner(caller: caller, deviceID: device.id)
             }
 
             if let call = appState.activeCall {
                 activeCallView(call)
             } else {
-                Picker("Mode", selection: $viewState.selectedTab) {
-                    ForEach(PhoneDialerViewState.Tab.allCases) { tab in
-                        Text(tab.rawValue).tag(tab)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                modeSegmentedControl
 
                 switch viewState.selectedTab {
                 case .keypad:
-                    dialerKeypadView
+                    dialerKeypadView(device: device, isConnected: isConnected)
                 case .queue:
-                    autoDialQueueView
+                    autoDialQueueView(device: device, isConnected: isConnected)
                 }
             }
+
+            feedbackArea
         }
-        .padding(18)
-        .frame(width: 340)
+        .padding(16)
+        .frame(width: 380)
+        .background(.regularMaterial)
         .onAppear {
             if let device = appState.selectedDevice, appState.selectedState.isConnected {
                 Task { await appState.refreshCallDirectory(for: device.id) }
@@ -70,108 +77,146 @@ struct PhoneDialerView: View {
         }
     }
 
-    private func incomingCallBanner(caller: String?, deviceID: UUID) -> some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                Image(systemName: "phone.arrow.down.left.fill")
-                    .foregroundStyle(.green)
-                Text("Incoming: \(caller ?? "Unknown")")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .lineLimit(1)
-                Spacer()
-            }
-            HStack(spacing: 8) {
-                Button("Answer (Mac Audio)") {
-                    Task { await appState.answerIncomingCall(for: deviceID, useMacAudio: true) }
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(.green)
-                .controlSize(.small)
+    // MARK: - Header & Mode Switcher
 
-                Button("Reject") {
-                    Task { await appState.rejectIncomingCall(for: deviceID) }
-                }
-                .buttonStyle(.bordered)
-                .tint(.red)
-                .controlSize(.small)
+    private func headerBar(device: PairedDevice?, isConnected: Bool) -> some View {
+        HStack(spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [Color.green, Color.teal],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(width: 30, height: 30)
+                Image(systemName: "phone.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
             }
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(device?.name ?? "No Device")
+                    .font(.system(size: 13, weight: .semibold))
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(isConnected ? Color.green : Color.orange)
+                        .frame(width: 6, height: 6)
+                    Text(isConnected ? "Ready · ⌘⇧C" : "Offline")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Spacer()
+
+            if let device {
+                HStack(spacing: 5) {
+                    Image(systemName: "headphones")
+                        .font(.system(size: 10))
+                    Text(selectedOutputName(for: device))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(Color.primary.opacity(0.06)))
+                .overlay(Capsule().stroke(Color.primary.opacity(0.08), lineWidth: 0.5))
+            }
+        }
+    }
+
+    private var modeSegmentedControl: some View {
+        HStack(spacing: 4) {
+            ForEach(PhoneDialerViewState.Tab.allCases) { tab in
+                let active = viewState.selectedTab == tab
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        viewState.selectedTab = tab
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: tab == .keypad ? "circle.grid.3x3.fill" : "list.bullet.rectangle.portrait")
+                            .font(.system(size: 10.5))
+                        Text(tab.rawValue)
+                            .font(.system(size: 11.5, weight: active ? .semibold : .medium))
+                        if tab == .queue && !appState.callScheduler.queue.isEmpty {
+                            Text("\(appState.callScheduler.queue.count)")
+                                .font(.system(size: 9.5, weight: .bold).monospacedDigit())
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Capsule().fill(Color.accentColor.opacity(0.2)))
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(active ? Color.primary.opacity(0.11) : Color.clear)
+                    )
+                    .contentShape(Rectangle())
+                    .foregroundStyle(active ? .primary : .secondary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.05)))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Color.primary.opacity(0.08), lineWidth: 0.5))
+    }
+
+    private func incomingCallBanner(caller: String?, deviceID: UUID) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "phone.arrow.down.left.fill")
+                .foregroundStyle(.green)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Incoming Call")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.green)
+                Text(caller ?? "Unknown")
+                    .font(.system(size: 12, weight: .medium))
+                    .lineLimit(1)
+            }
+            Spacer()
+            Button("Answer") {
+                Task { await appState.answerIncomingCall(for: deviceID, useMacAudio: true) }
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.green)
+            .controlSize(.mini)
+            Button("Reject") {
+                Task { await appState.rejectIncomingCall(for: deviceID) }
+            }
+            .buttonStyle(.bordered)
+            .tint(.red)
+            .controlSize(.mini)
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.green.opacity(0.14)))
     }
 
-    // MARK: - Dialer Keypad
+    // MARK: - Dialer Keypad & Smart Recommendations
 
-    private var dialerKeypadView: some View {
-        let device = appState.selectedDevice
-        let isConnected = appState.selectedState.isConnected
+    private func dialerKeypadView(device: PairedDevice?, isConnected: Bool) -> some View {
+        let recommendations = CallRecommendationEngine.recommend(
+            query: viewState.phoneNumber,
+            contacts: appState.contacts,
+            callLogs: appState.callLogEntries,
+            limit: 5
+        )
 
-        return VStack(spacing: 12) {
-            HStack(spacing: 9) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(Color.green.opacity(0.18))
-                        .frame(width: 30, height: 30)
-                    Image(systemName: "phone.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.green)
-                }
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(device?.name ?? "No Device")
-                        .font(.system(size: 13, weight: .semibold))
-                    Text(isConnected ? "Ready · ⌘⇧C" : "Offline")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(isConnected ? .green : .orange)
-                }
-
-                Spacer()
-
-                if let device {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.15)) {
-                            viewState.showDirectory.toggle()
-                        }
-                        if viewState.showDirectory {
-                            Task { await appState.refreshCallDirectory(for: device.id) }
-                        }
-                    } label: {
-                        Image(systemName: "person.2.fill")
-                            .font(.system(size: 11))
-                            .padding(6)
-                            .background(Circle().fill(Color.primary.opacity(viewState.showDirectory ? 0.16 : 0.06)))
-                    }
-                    .buttonStyle(.plain)
-                    .help("Contacts & Recent Calls")
-
-                    HStack(spacing: 4) {
-                        Image(systemName: "headphones")
-                            .font(.system(size: 10))
-                        Text(selectedOutputName(for: device))
-                            .font(.system(size: 10.5, weight: .medium))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Capsule().fill(Color.primary.opacity(0.06)))
-                }
-            }
-
-            if viewState.showDirectory {
-                directoryDrawer(device: device)
-            }
-
-            // Sleek Dial Bar
+        return VStack(spacing: 10) {
+            // Dial Bar
             HStack(spacing: 8) {
-                Image(systemName: "number")
-                    .font(.system(size: 13, weight: .semibold))
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(.secondary)
 
-                TextField("Type or dial number", text: $viewState.phoneNumber)
+                TextField("Number or name (T9)", text: $viewState.phoneNumber)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 21, weight: .semibold, design: .rounded).monospacedDigit())
-                    .multilineTextAlignment(.leading)
+                    .font(.system(size: 20, weight: .semibold, design: .rounded).monospacedDigit())
                     .onSubmit {
                         startCall(device: device)
                     }
@@ -181,58 +226,105 @@ struct PhoneDialerView: View {
                         viewState.phoneNumber.removeLast()
                     } label: {
                         Image(systemName: "delete.left.fill")
-                            .font(.system(size: 15))
+                            .font(.system(size: 14.5))
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
-                    .help("Backspace")
 
                     Button {
                         viewState.phoneNumber = ""
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 15))
+                            .font(.system(size: 14.5))
                             .foregroundStyle(.secondary.opacity(0.8))
                     }
                     .buttonStyle(.plain)
-                    .help("Clear")
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 11)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.primary.opacity(0.065))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(Color.primary.opacity(0.1), lineWidth: 0.5)
-            )
+            .padding(.vertical, 10)
+            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.primary.opacity(0.06)))
+            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Color.primary.opacity(0.09), lineWidth: 0.5))
 
-            VStack(spacing: 8) {
+            // Smart Contact / Pattern Recommendations
+            if !recommendations.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(Color.accentColor)
+                        Text(viewState.phoneNumber.isEmpty ? "Recommended for You" : "Best Matches")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                    }
+
+                    ForEach(recommendations) { rec in
+                        Button {
+                            viewState.phoneNumber = rec.phoneNumber
+                        } label: {
+                            HStack(spacing: 8) {
+                                ZStack {
+                                    Circle()
+                                        .fill(Color.accentColor.opacity(0.14))
+                                        .frame(width: 24, height: 24)
+                                    Text(String((rec.displayName ?? "#").prefix(1)).uppercased())
+                                        .font(.system(size: 10.5, weight: .bold))
+                                        .foregroundStyle(Color.accentColor)
+                                }
+
+                                VStack(alignment: .leading, spacing: 0.5) {
+                                    Text(rec.displayName ?? rec.phoneNumber)
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .lineLimit(1)
+                                    if rec.displayName != nil {
+                                        Text(rec.phoneNumber)
+                                            .font(.system(size: 10).monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+
+                                Spacer()
+
+                                Text(rec.reasonBadge)
+                                    .font(.system(size: 9.5, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Capsule().fill(Color.primary.opacity(0.06)))
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4.5)
+                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.035)))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(8)
+                .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.primary.opacity(0.035)))
+                .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Color.primary.opacity(0.07), lineWidth: 0.5))
+            }
+
+            // 3x4 Keypad
+            VStack(spacing: 7) {
                 ForEach(0..<keypadRows.count, id: \.self) { rowIdx in
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         ForEach(keypadRows[rowIdx], id: \.digit) { key in
                             Button {
                                 viewState.phoneNumber.append(key.digit)
                             } label: {
-                                VStack(spacing: 1) {
+                                VStack(spacing: 0.5) {
                                     Text(key.digit)
-                                        .font(.system(size: 18, weight: .semibold, design: .rounded))
+                                        .font(.system(size: 17, weight: .semibold, design: .rounded))
                                     Text(key.letters)
-                                        .font(.system(size: 8.5, weight: .medium))
+                                        .font(.system(size: 8, weight: .medium))
                                         .foregroundStyle(.secondary)
                                 }
                                 .frame(maxWidth: .infinity)
-                                .frame(height: 46)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                        .fill(Color.primary.opacity(0.07))
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                        .stroke(Color.primary.opacity(0.07), lineWidth: 0.5)
-                                )
+                                .frame(height: 42)
+                                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.065)))
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.primary.opacity(0.07), lineWidth: 0.5))
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -248,45 +340,261 @@ struct PhoneDialerView: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
                 Toggle(isOn: $viewState.useMacAudioAndMic) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Use Mac Mic & Headphones")
-                            .font(.system(size: 11.5, weight: .medium))
-                        Text("Headless call audio (voice-call-downlink) + AudioPolicy mic")
+                    Text("Mac Mic & Headphones")
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+
+                Spacer()
+
+                Button {
+                    guard let device else { return }
+                    startCall(device: device)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "phone.fill")
+                        Text("Call")
+                            .fontWeight(.semibold)
+                    }
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 8)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.green))
+                    .foregroundStyle(.white)
+                }
+                .buttonStyle(.plain)
+                .disabled(!isConnected || viewState.phoneNumber.trimmingCharacters(in: .whitespaces).isEmpty || appState.isPerformingAction)
+            }
+            .padding(.top, 2)
+        }
+    }
+
+    // MARK: - Auto-Dialer Queue (Modern macOS UI)
+
+    private func autoDialQueueView(device: PairedDevice?, isConnected: Bool) -> some View {
+        let scheduler = appState.callScheduler
+        let topRecs = CallRecommendationEngine.recommend(
+            query: viewState.queueNumberInput,
+            contacts: appState.contacts,
+            callLogs: appState.callLogEntries,
+            limit: 4
+        )
+
+        return VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Add to Call Queue")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Picker("Schedule Mode", selection: $viewState.scheduleMode) {
+                        ForEach(PhoneDialerViewState.ScheduleMode.allCases) { mode in
+                            Text(mode.rawValue).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.mini)
+                    .frame(width: 175)
+                }
+
+                HStack(spacing: 6) {
+                    TextField("Number(s) separated by comma", text: $viewState.queueNumberInput)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12).monospacedDigit())
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.06)))
+
+                    Button {
+                        let date: Date? = viewState.scheduleMode == .atTime ? viewState.scheduledDate : nil
+                        scheduler.enqueueBulk(viewState.queueNumberInput, scheduledAt: date)
+                        viewState.queueNumberInput = ""
+                    } label: {
+                        Image(systemName: "plus.circle.fill")
+                            .font(.system(size: 18))
+                            .foregroundStyle(Color.accentColor)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(viewState.queueNumberInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+
+                if viewState.scheduleMode == .atTime {
+                    HStack {
+                        Image(systemName: "calendar.badge.clock")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                        DatePicker(
+                            "Call At",
+                            selection: $viewState.scheduledDate,
+                            in: Date()...,
+                            displayedComponents: [.date, .hourAndMinute]
+                        )
+                        .labelsHidden()
+                        .datePickerStyle(.compact)
+                        .controlSize(.small)
+                        Spacer()
+                    }
+                }
+
+                if !topRecs.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 5) {
+                            ForEach(topRecs) { rec in
+                                Button {
+                                    let date: Date? = viewState.scheduleMode == .atTime ? viewState.scheduledDate : nil
+                                    scheduler.enqueue(phoneNumber: rec.phoneNumber, label: rec.displayName, scheduledAt: date)
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "plus")
+                                            .font(.system(size: 8.5, weight: .bold))
+                                        Text(rec.displayName ?? rec.phoneNumber)
+                                            .font(.system(size: 10.5, weight: .medium))
+                                            .lineLimit(1)
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(Capsule().fill(Color.accentColor.opacity(0.12)))
+                                    .foregroundStyle(Color.accentColor)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.primary.opacity(0.045)))
+            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Color.primary.opacity(0.08), lineWidth: 0.5))
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("Queue (\(scheduler.queue.count))")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if !scheduler.queue.isEmpty {
+                        Button("Clear Finished") {
+                            scheduler.clearFinished()
+                        }
+                        .buttonStyle(.plain)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    }
+                }
+
+                if scheduler.queue.isEmpty {
+                    VStack(spacing: 4) {
+                        Image(systemName: "phone.badge.waveform")
+                            .font(.system(size: 20))
+                            .foregroundStyle(.secondary.opacity(0.7))
+                        Text("Add numbers above or tap a recommended contact.")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
-                }
-                .toggleStyle(.switch)
-                .controlSize(.small)
-            }
-            .padding(9)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color.primary.opacity(0.045))
-            )
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 20)
+                } else {
+                    ScrollView {
+                        VStack(spacing: 5) {
+                            ForEach(Array(scheduler.queue.enumerated()), id: \.element.id) { index, item in
+                                HStack(spacing: 8) {
+                                    Text("\(index + 1)")
+                                        .font(.system(size: 10, weight: .bold).monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 18, height: 18)
+                                        .background(Circle().fill(Color.primary.opacity(0.07)))
 
-            Button {
-                startCall(device: device)
-            } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: "phone.fill")
-                    Text("Start Call")
-                        .fontWeight(.semibold)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 10)
-                .background(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .fill(Color.green)
-                )
-                .foregroundStyle(.white)
-            }
-            .buttonStyle(.plain)
-            .disabled(!isConnected || viewState.phoneNumber.trimmingCharacters(in: .whitespaces).isEmpty || appState.isPerformingAction)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(item.label ?? item.phoneNumber)
+                                            .font(.system(size: 11.5, weight: .medium))
+                                            .lineLimit(1)
+                                        HStack(spacing: 5) {
+                                            if item.label != nil {
+                                                Text(item.phoneNumber)
+                                                    .font(.system(size: 9.5).monospacedDigit())
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                            if let scheduledAt = item.scheduledAt {
+                                                Text("· \(Self.timeFormatter.string(from: scheduledAt))")
+                                                    .font(.system(size: 9.5))
+                                                    .foregroundStyle(.blue)
+                                            } else {
+                                                Text("· Auto on hangup")
+                                                    .font(.system(size: 9.5))
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                        }
+                                    }
 
-            feedbackArea
+                                    Spacer()
+
+                                    statusTag(item.status.displayName, color: colorForQueueStatus(item.status))
+
+                                    if item.status == .pending {
+                                        Button {
+                                            scheduler.remove(id: item.id)
+                                        } label: {
+                                            Image(systemName: "xmark.circle.fill")
+                                                .font(.system(size: 12))
+                                                .foregroundStyle(.secondary.opacity(0.7))
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 6)
+                                .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.04)))
+                            }
+                        }
+                    }
+                    .frame(height: 130)
+                }
+            }
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.primary.opacity(0.045)))
+            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Color.primary.opacity(0.08), lineWidth: 0.5))
+
+            HStack(spacing: 8) {
+                Toggle("Mac Audio", isOn: $viewState.useMacAudioAndMic)
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .font(.system(size: 11))
+
+                Spacer()
+
+                if scheduler.isRunning {
+                    Button {
+                        scheduler.skipCurrent()
+                    } label: {
+                        Label("Next", systemImage: "forward.fill")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Button {
+                        appState.stopCallQueue()
+                    } label: {
+                        Label("Stop", systemImage: "stop.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                    .controlSize(.small)
+                } else {
+                    Button {
+                        guard let device else { return }
+                        appState.startCallQueue(for: device.id, useMacAudio: viewState.useMacAudioAndMic)
+                    } label: {
+                        Label("Start Auto-Dial", systemImage: "play.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.green)
+                    .controlSize(.small)
+                    .disabled(!isConnected || !scheduler.queue.contains(where: { $0.status == .pending }))
+                }
+            }
         }
     }
 
@@ -338,9 +646,7 @@ struct PhoneDialerView: View {
                     }
                 }
             }
-            .padding(.top, 2)
 
-            // 6-button Call Controls Grid
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
                 callActionButton(
                     title: call.isMuted ? "Unmute" : "Mute",
@@ -430,10 +736,7 @@ struct PhoneDialerView: View {
                     }
                 }
                 .padding(10)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.primary.opacity(0.05))
-                )
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.05)))
             }
 
             if viewState.showNotes {
@@ -454,16 +757,10 @@ struct PhoneDialerView: View {
                         .font(.system(size: 11.5))
                         .frame(height: 82)
                         .padding(4)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(Color(nsColor: .textBackgroundColor))
-                        )
+                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color(nsColor: .textBackgroundColor)))
                 }
                 .padding(10)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.primary.opacity(0.05))
-                )
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.05)))
             }
 
             if viewState.showInCallKeypad {
@@ -478,10 +775,7 @@ struct PhoneDialerView: View {
                                         .font(.system(size: 14, weight: .semibold, design: .rounded))
                                         .frame(maxWidth: .infinity)
                                         .frame(height: 30)
-                                        .background(
-                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                                .fill(Color.primary.opacity(0.07))
-                                        )
+                                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.07)))
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -503,10 +797,7 @@ struct PhoneDialerView: View {
                     Image(systemName: "circle.grid.3x3.fill")
                         .font(.system(size: 14))
                         .frame(width: 44, height: 40)
-                        .background(
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .fill(Color.primary.opacity(viewState.showInCallKeypad ? 0.16 : 0.08))
-                        )
+                        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.primary.opacity(viewState.showInCallKeypad ? 0.16 : 0.08)))
                 }
                 .buttonStyle(.plain)
                 .help("Keypad")
@@ -524,235 +815,15 @@ struct PhoneDialerView: View {
                     }
                     .frame(maxWidth: .infinity)
                     .frame(height: 40)
-                    .background(
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .fill(Color.red)
-                    )
+                    .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.red))
                     .foregroundStyle(.white)
                 }
                 .buttonStyle(.plain)
             }
-
-            feedbackArea
         }
     }
 
-    private func directoryDrawer(device: PairedDevice?) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Recents & Contacts")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
-
-            if appState.callLogEntries.isEmpty && appState.contacts.isEmpty {
-                Text("No call log or contacts returned (check phone permissions).")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(appState.callLogEntries.prefix(6)) { entry in
-                            Button {
-                                viewState.phoneNumber = entry.number
-                                viewState.showDirectory = false
-                            } label: {
-                                HStack {
-                                    Image(systemName: "clock.arrow.circlepath")
-                                        .font(.system(size: 10))
-                                        .foregroundStyle(.secondary)
-                                    Text(entry.name ?? entry.number)
-                                        .font(.system(size: 11.5, weight: .medium))
-                                        .lineLimit(1)
-                                    Spacer()
-                                    Text(entry.number)
-                                        .font(.system(size: 10.5).monospacedDigit())
-                                        .foregroundStyle(.secondary)
-                                }
-                                .padding(.vertical, 3)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        ForEach(appState.contacts.prefix(10)) { contact in
-                            Button {
-                                viewState.phoneNumber = contact.number
-                                viewState.showDirectory = false
-                            } label: {
-                                HStack {
-                                    Image(systemName: "person.crop.circle")
-                                        .font(.system(size: 10))
-                                        .foregroundStyle(.blue)
-                                    Text(contact.name)
-                                        .font(.system(size: 11.5, weight: .medium))
-                                        .lineLimit(1)
-                                    Spacer()
-                                    Text(contact.number)
-                                        .font(.system(size: 10.5).monospacedDigit())
-                                        .foregroundStyle(.secondary)
-                                }
-                                .padding(.vertical, 3)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-                .frame(maxHeight: 110)
-            }
-        }
-        .padding(9)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.05)))
-    }
-
-    // MARK: - Auto-Dialer Queue
-
-    private var autoDialQueueView: some View {
-        let device = appState.selectedDevice
-        let isConnected = appState.selectedState.isConnected
-        let scheduler = appState.callScheduler
-
-        return VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 7) {
-                Text("Add Numbers (comma or newline separated)")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
-
-                HStack(spacing: 6) {
-                    TextField("+1555..., +1555...", text: $viewState.queueNumberInput)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12).monospacedDigit())
-
-                    Button("Add") {
-                        let date: Date? = viewState.scheduleTimeEnabled ? viewState.scheduledDate : nil
-                        scheduler.enqueueBulk(viewState.queueNumberInput, scheduledAt: date)
-                        viewState.queueNumberInput = ""
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .disabled(viewState.queueNumberInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-
-                Toggle("Schedule Time", isOn: $viewState.scheduleTimeEnabled)
-                    .toggleStyle(.switch)
-                    .controlSize(.mini)
-                    .font(.system(size: 11))
-
-                if viewState.scheduleTimeEnabled {
-                    DatePicker(
-                        "Call At",
-                        selection: $viewState.scheduledDate,
-                        in: Date()...,
-                        displayedComponents: [.date, .hourAndMinute]
-                    )
-                    .datePickerStyle(.compact)
-                    .font(.system(size: 11))
-                } else {
-                    Text("No time set -> auto-calls next number as soon as you hang up.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .padding(10)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.045)))
-
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("Call Queue (\(scheduler.queue.count))")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    if !scheduler.queue.isEmpty {
-                        Button("Clear Done") {
-                            scheduler.clearFinished()
-                        }
-                        .buttonStyle(.borderless)
-                        .font(.caption2)
-                    }
-                }
-
-                if scheduler.queue.isEmpty {
-                    Text("Queue is empty. Add numbers above to auto-dial.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.vertical, 18)
-                } else {
-                    ScrollView {
-                        VStack(spacing: 5) {
-                            ForEach(scheduler.queue) { item in
-                                HStack(spacing: 6) {
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(item.phoneNumber)
-                                            .font(.system(size: 12, weight: .medium).monospacedDigit())
-                                        if let scheduledAt = item.scheduledAt {
-                                            Text(Self.timeFormatter.string(from: scheduledAt))
-                                                .font(.system(size: 9.5))
-                                                .foregroundStyle(.secondary)
-                                        }
-                                    }
-                                    Spacer()
-                                    statusTag(item.status.displayName, color: colorForQueueStatus(item.status))
-                                    if item.status == .pending {
-                                        Button {
-                                            scheduler.remove(id: item.id)
-                                        } label: {
-                                            Image(systemName: "xmark")
-                                                .font(.system(size: 9.5))
-                                                .foregroundStyle(.secondary)
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-                                }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
-                                .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.04)))
-                            }
-                        }
-                    }
-                    .frame(height: 125)
-                }
-            }
-            .padding(10)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.045)))
-
-            Toggle("Use Mac Mic & Headphones", isOn: $viewState.useMacAudioAndMic)
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-                .font(.system(size: 11))
-
-            HStack(spacing: 8) {
-                if scheduler.isRunning {
-                    Button {
-                        scheduler.skipCurrent()
-                    } label: {
-                        Label("Next", systemImage: "forward.fill")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-
-                    Button {
-                        appState.stopCallQueue()
-                    } label: {
-                        Label("Stop", systemImage: "stop.fill")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.red)
-                } else {
-                    Button {
-                        guard let device else { return }
-                        appState.startCallQueue(for: device.id, useMacAudio: viewState.useMacAudioAndMic)
-                    } label: {
-                        Label("Start Auto-Dial Queue", systemImage: "play.fill")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.green)
-                    .disabled(!isConnected || !scheduler.queue.contains(where: { $0.status == .pending }))
-                }
-            }
-            .controlSize(.small)
-
-            feedbackArea
-        }
-    }
+    // MARK: - Helpers
 
     private func colorForQueueStatus(_ status: ScheduledCallStatus) -> Color {
         switch status {
