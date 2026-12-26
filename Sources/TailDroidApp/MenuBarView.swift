@@ -289,8 +289,7 @@ struct MenuBarView: View {
                     .disabled(appState.isPerformingAction)
 
                     Button {
-                        openWindow(id: "phone-dialer")
-                        NSApp.activate(ignoringOtherApps: true)
+                        appState.showDialer()
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "phone.fill")

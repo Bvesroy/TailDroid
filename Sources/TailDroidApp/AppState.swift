@@ -40,6 +40,7 @@ public final class AppState: ObservableObject {
     @Published public var isGlobalHotkeyEnabled: Bool = true
     @Published public var isAutoClipboardSyncEnabled: Bool = false
     @Published public var isScreenAuthRequired: Bool = false
+    @Published public var isDialerAlwaysOnTop: Bool = true
     @Published public private(set) var isMacMicForwarding: Bool = false
     @Published public private(set) var macOutputDevices: [MacAudioDevice] = []
     @Published public private(set) var macInputDevices: [MacAudioDevice] = []
@@ -62,6 +63,7 @@ public final class AppState: ObservableObject {
     private static let globalHotkeyDefaultsKey = "com.taildroid.globalHotkeyEnabled"
     private static let autoClipboardDefaultsKey = "com.taildroid.autoClipboardSyncEnabled"
     private static let requireScreenAuthDefaultsKey = "com.taildroid.requireScreenAuth"
+    private static let dialerAlwaysOnTopDefaultsKey = "com.taildroid.dialerAlwaysOnTop"
 
     public init() {
         let runner = ProcessRunner()
@@ -103,9 +105,11 @@ public final class AppState: ObservableObject {
         let savedHotkeyEnabled = UserDefaults.standard.object(forKey: Self.globalHotkeyDefaultsKey) as? Bool ?? true
         let savedAutoClipboard = UserDefaults.standard.bool(forKey: Self.autoClipboardDefaultsKey)
         let savedScreenAuth = UserDefaults.standard.bool(forKey: Self.requireScreenAuthDefaultsKey)
+        let savedDialerOnTop = UserDefaults.standard.object(forKey: Self.dialerAlwaysOnTopDefaultsKey) as? Bool ?? true
         self.isGlobalHotkeyEnabled = savedHotkeyEnabled
         self.isAutoClipboardSyncEnabled = savedAutoClipboard
         self.isScreenAuthRequired = savedScreenAuth
+        self.isDialerAlwaysOnTop = savedDialerOnTop
         self.selectedDeviceID = manager.devices.first?.id
 
         self.hotkeyManager.onTrigger = { [weak self] in
@@ -117,7 +121,7 @@ public final class AppState: ObservableObject {
             _ = self.hotkeyManager.register()
         }
         self.hotkeyManager.onDialerTrigger = { [weak self] in
-            self?.dialerTriggerNonce += 1
+            self?.showDialer()
         }
 
         self.notificationMirrorService.onNotificationClicked = { [weak self] deviceID in
@@ -248,6 +252,17 @@ public final class AppState: ObservableObject {
         if isMacMicForwarding {
             await toggleMacMicForwarding(for: deviceID)
         }
+    }
+
+    public func showDialer() {
+        dialerTriggerNonce += 1
+        DialerPanelController.shared.show(appState: self, alwaysOnTop: isDialerAlwaysOnTop)
+    }
+
+    public func setDialerAlwaysOnTop(_ enabled: Bool) {
+        isDialerAlwaysOnTop = enabled
+        UserDefaults.standard.set(enabled, forKey: Self.dialerAlwaysOnTopDefaultsKey)
+        DialerPanelController.shared.updateAlwaysOnTop(enabled)
     }
 
     public func startPhoneCall(for deviceID: UUID, phoneNumber: String, useMacAudioAndMic: Bool) async {

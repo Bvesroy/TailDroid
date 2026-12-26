@@ -54,19 +54,27 @@ struct PhoneDialerView: View {
 
             if let call = appState.activeCall {
                 activeCallView(call)
+                    .transition(.asymmetric(
+                        insertion: .scale(scale: 0.96).combined(with: .opacity),
+                        removal: .opacity
+                    ))
             } else {
                 modeSegmentedControl
 
                 switch viewState.selectedTab {
                 case .keypad:
                     dialerKeypadView(device: device, isConnected: isConnected)
+                        .transition(.opacity.combined(with: .move(edge: .leading)))
                 case .queue:
                     autoDialQueueView(device: device, isConnected: isConnected)
+                        .transition(.opacity.combined(with: .move(edge: .trailing)))
                 }
             }
 
             feedbackArea
         }
+        .animation(.spring(response: 0.28, dampingFraction: 0.86), value: appState.activeCall != nil)
+        .animation(.spring(response: 0.24, dampingFraction: 0.88), value: viewState.selectedTab)
         .padding(16)
         .frame(width: 380)
         .background(.regularMaterial)
@@ -125,6 +133,25 @@ struct PhoneDialerView: View {
                 .background(Capsule().fill(Color.primary.opacity(0.06)))
                 .overlay(Capsule().stroke(Color.primary.opacity(0.08), lineWidth: 0.5))
             }
+
+            Button {
+                appState.setDialerAlwaysOnTop(!appState.isDialerAlwaysOnTop)
+            } label: {
+                Image(systemName: appState.isDialerAlwaysOnTop ? "pin.fill" : "pin")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(appState.isDialerAlwaysOnTop ? Color.accentColor : .secondary)
+                    .padding(6)
+                    .background(
+                        Circle()
+                            .fill(appState.isDialerAlwaysOnTop ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.06))
+                    )
+                    .overlay(
+                        Circle()
+                            .stroke(appState.isDialerAlwaysOnTop ? Color.accentColor.opacity(0.35) : Color.primary.opacity(0.08), lineWidth: 0.5)
+                    )
+            }
+            .buttonStyle(.plain)
+            .help(appState.isDialerAlwaysOnTop ? "Always on Top: Enabled (click to unpin)" : "Always on Top: Disabled (click to pin)")
         }
     }
 
