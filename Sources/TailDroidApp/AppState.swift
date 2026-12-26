@@ -151,6 +151,7 @@ public final class AppState: ObservableObject {
         manager.startMonitoring()
         syncContinuityServices()
         startIncomingCallPolling()
+        contacts = ContactsImportService.loadSavedContacts()
 
         callScheduler.objectWillChange
             .receive(on: RunLoop.main)
@@ -455,8 +456,78 @@ public final class AppState: ObservableObject {
         if let fetchedLogs = await logs {
             callLogEntries = fetchedLogs
         }
+        let savedContacts = ContactsImportService.loadSavedContacts()
         if let fetchedContacts = await people {
-            contacts = fetchedContacts
+            contacts = ContactsImportService.mergeContacts(existing: savedContacts, incoming: fetchedContacts)
+        } else if contacts.isEmpty && !savedContacts.isEmpty {
+            contacts = savedContacts
+        }
+    }
+
+    public func importContactsFromFilePanel() async {
+        clearFeedback()
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = [UTType(filenameExtension: "vcf") ?? .vCard, .commaSeparatedText]
+        panel.prompt = "Import Contacts"
+
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+
+        do {
+            var importedAll: [AndroidContact] = []
+            for url in panel.urls {
+                let parsed = try ContactsImportService.importFile(at: url)
+                importedAll.append(contentsOf: parsed)
+            }
+            guard !importedAll.isEmpty else {
+                errorMessage = "No valid contacts found in selected file(s)."
+                return
+            }
+            let saved = ContactsImportService.loadSavedContacts()
+            let mergedSaved = ContactsImportService.mergeContacts(existing: saved, incoming: importedAll)
+            try ContactsImportService.saveContacts(mergedSaved)
+            contacts = ContactsImportService.mergeContacts(existing: contacts, incoming: importedAll)
+            statusMessage = "Imported \(importedAll.count) contact(s)."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func importContactsFromMac() async {
+        clearFeedback()
+        do {
+            let imported = try await ContactsImportService.importFromMacContacts()
+            guard !imported.isEmpty else {
+                errorMessage = "No contacts with phone numbers found in macOS Contacts."
+                return
+            }
+            let saved = ContactsImportService.loadSavedContacts()
+            let mergedSaved = ContactsImportService.mergeContacts(existing: saved, incoming: imported)
+            try ContactsImportService.saveContacts(mergedSaved)
+            contacts = ContactsImportService.mergeContacts(existing: contacts, incoming: imported)
+            statusMessage = "Imported \(imported.count) contact(s) from macOS Contacts."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func syncGoogleContacts(accessToken: String) async {
+        clearFeedback()
+        do {
+            let imported = try await ContactsImportService.fetchGoogleContacts(accessToken: accessToken)
+            guard !imported.isEmpty else {
+                errorMessage = "No Google Contacts with phone numbers returned."
+                return
+            }
+            let saved = ContactsImportService.loadSavedContacts()
+            let mergedSaved = ContactsImportService.mergeContacts(existing: saved, incoming: imported)
+            try ContactsImportService.saveContacts(mergedSaved)
+            contacts = ContactsImportService.mergeContacts(existing: contacts, incoming: imported)
+            statusMessage = "Synced \(imported.count) Google Contact(s)."
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 

@@ -32,5 +32,7 @@
     <string>TailDroid uses the local network to discover and connect to your paired Android devices over Wi-Fi and Tailscale.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>TailDroid uses your selected Mac microphone to stream audio to your paired Android device.</string>
+    <key>NSContactsUsageDescription</key>
+    <string>TailDroid imports your macOS / Google Contacts into the Phone Dialer for smart T9 search and call recommendations.</string>
 </dict>
 </plist>

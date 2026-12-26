@@ -28,6 +28,10 @@ private final class PhoneDialerViewState: ObservableObject {
     @Published var queueNumberInput: String = ""
     @Published var scheduleMode: ScheduleMode = .afterHangup
     @Published var scheduledDate: Date = Date().addingTimeInterval(60)
+
+    // Contacts Import & Google Sync
+    @Published var showContactsImport: Bool = false
+    @Published var googleAccessToken: String = ""
 }
 
 struct PhoneDialerView: View {
@@ -47,6 +51,11 @@ struct PhoneDialerView: View {
 
         VStack(spacing: 12) {
             headerBar(device: device, isConnected: isConnected)
+
+            if viewState.showContactsImport {
+                contactsImportCard
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
 
             if case let .ringing(caller) = appState.incomingCallState, let device {
                 incomingCallBanner(caller: caller, deviceID: device.id)
@@ -133,6 +142,27 @@ struct PhoneDialerView: View {
                 .background(Capsule().fill(Color.primary.opacity(0.06)))
                 .overlay(Capsule().stroke(Color.primary.opacity(0.08), lineWidth: 0.5))
             }
+
+            Button {
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                    viewState.showContactsImport.toggle()
+                }
+            } label: {
+                Image(systemName: viewState.showContactsImport ? "person.crop.circle.badge.checkmark" : "person.crop.circle.badge.plus")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(viewState.showContactsImport ? Color.accentColor : .secondary)
+                    .padding(6)
+                    .background(
+                        Circle()
+                            .fill(viewState.showContactsImport ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.06))
+                    )
+                    .overlay(
+                        Circle()
+                            .stroke(viewState.showContactsImport ? Color.accentColor.opacity(0.35) : Color.primary.opacity(0.08), lineWidth: 0.5)
+                    )
+            }
+            .buttonStyle(.plain)
+            .help("Import or Sync Contacts (vCard, CSV, macOS, Google)")
 
             Button {
                 appState.setDialerAlwaysOnTop(!appState.isDialerAlwaysOnTop)
@@ -913,6 +943,74 @@ struct PhoneDialerView: View {
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .background(Capsule().fill(color.opacity(0.14)))
+    }
+
+    @ViewBuilder
+    private var contactsImportCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("Contacts Import & Sync (\(appState.contacts.count))", systemImage: "person.2.fill")
+                    .font(.system(size: 11.5, weight: .semibold))
+                Spacer()
+                Button {
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                        viewState.showContactsImport = false
+                    }
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    Task { await appState.importContactsFromFilePanel() }
+                } label: {
+                    Label("Import .vcf / .csv", systemImage: "doc.badge.plus")
+                        .font(.system(size: 11, weight: .medium))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.07)))
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    Task { await appState.importContactsFromMac() }
+                } label: {
+                    Label("Mac / Google", systemImage: "person.crop.circle")
+                        .font(.system(size: 11, weight: .medium))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.07)))
+                }
+                .buttonStyle(.plain)
+            }
+
+            HStack(spacing: 6) {
+                SecureField("Google OAuth2 Access Token", text: $viewState.googleAccessToken)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 11))
+
+                Button("Sync") {
+                    let token = viewState.googleAccessToken
+                    Task { await appState.syncGoogleContacts(accessToken: token) }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(viewState.googleAccessToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.primary.opacity(0.045))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(Color.primary.opacity(0.1), lineWidth: 0.5)
+        )
     }
 
     @ViewBuilder
