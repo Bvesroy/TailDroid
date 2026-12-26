@@ -1,0 +1,288 @@
+import AppKit
+import Foundation
+import TailDroidCore
+import UniformTypeIdentifiers
+import UserNotifications
+
+extension AppState {
+    // MARK: - Continuity Window Navigation
+
+    public func openContinuity(tab: String) {
+        continuitySelectedTab = tab
+        continuityTriggerNonce += 1
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    // MARK: - App Bubbles
+
+    public func launchAppBubble(
+        packageName: String,
+        displayName: String,
+        configuration: VirtualDisplayConfiguration? = nil
+    ) async {
+        clearFeedback()
+        guard let active = connectedSelectedTarget() else {
+            errorMessage = "Connect a paired Android device first."
+            return
+        }
+
+        let session = await appBubbleManager.launchBubble(
+            deviceID: active.device.id,
+            target: active.target,
+            packageName: packageName,
+            displayName: displayName,
+            configuration: configuration
+        )
+
+        if session.state == .running {
+            statusMessage = "Launched \(displayName) bubble."
+        } else if let message = session.errorMessage {
+            errorMessage = message
+        }
+    }
+
+    public func closeAppBubble(sessionID: UUID) {
+        clearFeedback()
+        appBubbleManager.closeBubble(sessionID: sessionID)
+        statusMessage = "Closed app bubble."
+    }
+
+    public func reopenAppBubble(sessionID: UUID) async {
+        clearFeedback()
+        guard let active = connectedSelectedTarget() else {
+            errorMessage = "Connect a paired Android device first."
+            return
+        }
+
+        await appBubbleManager.reopenBubble(sessionID: sessionID, target: active.target)
+        statusMessage = "Reopened app bubble."
+    }
+
+    public func refreshAppBubbles() {
+        appBubbleManager.refreshSessionStates()
+    }
+
+    // MARK: - Macros
+
+    public func saveMacro(_ macro: MacroDefinition) {
+        clearFeedback()
+        do {
+            try MacroRepository.validate(macro)
+            var updated = macros
+            var savedMacro = macro
+            savedMacro.updatedAt = Date()
+            if let index = updated.firstIndex(where: { $0.id == savedMacro.id }) {
+                updated[index] = savedMacro
+            } else {
+                updated.append(savedMacro)
+            }
+            try MacroRepository.saveMacros(updated)
+            macros = updated
+            statusMessage = "Saved macro '\(savedMacro.name)'."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func deleteMacro(id: UUID) {
+        clearFeedback()
+        let updated = macros.filter { $0.id != id }
+        do {
+            try MacroRepository.saveMacros(updated)
+            macros = updated
+            statusMessage = "Deleted macro."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func runMacro(_ macro: MacroDefinition) {
+        clearFeedback()
+        guard let active = connectedSelectedTarget() else {
+            errorMessage = "Connect a paired Android device first."
+            return
+        }
+
+        let targetSize = macroRecorder.recordingTargetSize
+        macroRunner.run(
+            macro: macro,
+            target: active.target,
+            displayWidth: targetSize.width,
+            displayHeight: targetSize.height,
+            adb: adbClient
+        )
+        statusMessage = "Running macro '\(macro.name)'..."
+    }
+
+    public func stopMacro() {
+        macroRunner.stop()
+        statusMessage = "Stopped macro playback."
+    }
+
+    public func exportMacro(_ macro: MacroDefinition) {
+        clearFeedback()
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "\(macro.name).json"
+        panel.canCreateDirectories = true
+
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        do {
+            try MacroRepository.exportMacro(macro, to: url)
+            statusMessage = "Exported macro '\(macro.name)'."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func importMacroFromPanel() {
+        clearFeedback()
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        do {
+            let imported = try MacroRepository.importMacro(from: url)
+            saveMacro(imported)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Handoff
+
+    public func sendActiveTabToPhone() async {
+        clearFeedback()
+        guard let activeTab = HandoffService.extractActiveBrowserTab() else {
+            errorMessage = "No active Chrome or Safari tab found (or Automation permission not granted)."
+            return
+        }
+        await sendURLToPhone(activeTab.url, title: activeTab.title)
+    }
+
+    public func sendURLToPhone(_ url: URL, title: String? = nil) async {
+        clearFeedback()
+        guard let active = connectedSelectedTarget() else {
+            errorMessage = "Connect a paired Android device first."
+            return
+        }
+
+        do {
+            try await handoffService.sendToAndroid(
+                url: url,
+                title: title,
+                deviceID: active.device.id,
+                target: active.target,
+                adb: adbClient
+            )
+            statusMessage = "Sent \(url.host ?? url.absoluteString) to \(active.device.name)."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func openHandoffOnMac(_ payload: HandoffPayload) {
+        clearFeedback()
+        guard let url = HandoffService.validateURL(payload.urlString) else {
+            errorMessage = "Invalid handoff URL."
+            return
+        }
+        NSWorkspace.shared.open(url)
+        statusMessage = "Opened \(url.host ?? url.absoluteString) on Mac."
+    }
+
+    func postHandoffNotification(for payload: HandoffPayload) {
+        guard Bundle.main.bundleIdentifier != nil else { return }
+
+        let content = UNMutableNotificationContent()
+        let trimmedTitle = payload.title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        content.title = (trimmedTitle?.isEmpty == false) ? trimmedTitle! : "Link from Android"
+        content.body = payload.urlString
+        content.sound = .default
+
+        let request = UNNotificationRequest(
+            identifier: "taildroid-handoff-\(payload.id.uuidString)",
+            content: content,
+            trigger: nil
+        )
+        UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
+    }
+
+    // MARK: - Hotspot
+
+    public func refreshHotspotState() async {
+        clearFeedback()
+        guard let active = connectedSelectedTarget() else {
+            errorMessage = "Connect a paired Android device first."
+            return
+        }
+
+        await hotspotController.refreshState(
+            deviceID: active.device.id,
+            target: active.target,
+            adb: adbClient
+        )
+    }
+
+    public func toggleHotspot(enable: Bool) async {
+        clearFeedback()
+        guard let active = connectedSelectedTarget() else {
+            errorMessage = "Connect a paired Android device first."
+            return
+        }
+
+        let state = await hotspotController.toggleHotspot(
+            deviceID: active.device.id,
+            target: active.target,
+            enable: enable,
+            adb: adbClient
+        )
+        statusMessage = state.detailMessage
+    }
+
+    // MARK: - Virtual Webcam
+
+    public func startCameraReceiver() {
+        clearFeedback()
+        cameraStreamManager.updateExtensionStatus(virtualCameraManager.extensionStatus)
+        cameraStreamManager.startListening()
+        if let error = cameraStreamManager.state.errorMessage {
+            errorMessage = error
+        } else {
+            statusMessage = "Camera receiver listening on UDP port 28767."
+        }
+    }
+
+    public func stopCameraReceiver() {
+        cameraStreamManager.stopListening()
+        statusMessage = "Stopped camera receiver."
+    }
+
+    public func requestCameraExtensionActivation() {
+        clearFeedback()
+        virtualCameraManager.requestActivation()
+        cameraStreamManager.updateExtensionStatus(virtualCameraManager.extensionStatus)
+        statusMessage = virtualCameraManager.statusDetail
+    }
+
+    public func requestCameraExtensionDeactivation() {
+        clearFeedback()
+        virtualCameraManager.requestDeactivation()
+        cameraStreamManager.updateExtensionStatus(virtualCameraManager.extensionStatus)
+        statusMessage = virtualCameraManager.statusDetail
+    }
+
+    // MARK: - Helpers
+
+    private func connectedSelectedTarget() -> (device: PairedDevice, target: String)? {
+        guard let device = selectedDevice,
+              case let .connected(_, target) = connectionManager.states[device.id] else {
+            return nil
+        }
+        return (device, target)
+    }
+}

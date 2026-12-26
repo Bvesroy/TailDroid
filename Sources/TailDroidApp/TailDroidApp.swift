@@ -79,5 +79,10 @@ struct TailDroidApp: App {
             }
         }
         .windowResizability(.contentSize)
+
+        Window("TailDroid Continuity", id: "continuity-window") {
+            ContinuityView(appState: appState)
+                .frame(minWidth: 660, minHeight: 520)
+        }
     }
 }

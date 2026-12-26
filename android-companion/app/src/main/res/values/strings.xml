@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TailDroid Companion</string>
+    <string name="share_handoff_label">Send to Mac (TailDroid)</string>
+
+    <string name="label_mac_tailscale_ip">Mac Tailscale IP</string>
+    <string name="hint_mac_tailscale_ip">e.g. 100.64.0.10</string>
+    <string name="label_shared_secret">Pairing Shared Secret</string>
+    <string name="hint_shared_secret">Shared HMAC secret</string>
+    <string name="save_config">Save Pairing Config</string>
+    <string name="settings_saved">Pairing configuration saved.</string>
+
+    <string name="label_camera_lens">Camera Lens</string>
+    <string name="lens_rear">Rear</string>
+    <string name="lens_front">Front</string>
+
+    <string name="label_camera_profile">Video Profile</string>
+    <string name="profile_720p30">720p 30fps</string>
+    <string name="profile_1080p30">1080p 30fps</string>
+
+    <string name="start_webcam">Start Webcam</string>
+    <string name="stop_webcam">Stop Webcam</string>
+    <string name="status_idle">Idle</string>
+    <string name="battery_temp_format">Battery Temp: %.1f °C</string>
+    <string name="battery_temp_unknown">Battery Temp: --</string>
+
+    <string name="label_hotspot_status">Hotspot Status</string>
+    <string name="hotspot_unknown">Unknown</string>
+    <string name="hotspot_enabled">Hotspot Enabled</string>
+    <string name="hotspot_disabled_with_net">Hotspot Disabled (%1$s)</string>
+    <string name="hotspot_unknown_with_net">Hotspot Unavailable (%1$s)</string>
+    <string name="refresh_hotspot">Refresh Hotspot Status</string>
+
+    <string name="camera_permission_required">Camera permission is required to stream webcam video.</string>
+    <string name="error_unconfigured">TailDroid Companion is not configured. Enter Mac Tailscale IP and shared secret.</string>
+    <string name="error_unsupported_share">Unsupported share intent. Expected text/plain URL.</string>
+    <string name="error_invalid_url">No valid http:// or https:// URL found in shared text.</string>
+    <string name="sending_handoff">Sending URL to Mac…</string>
+    <string name="handoff_success">Sent to %1$s</string>
+    <string name="handoff_success_toast">Sent URL to Mac</string>
+    <string name="handoff_failed">Failed to send URL to Mac.</string>
+    <string name="open_settings">Open Settings</string>
+    <string name="close">Close</string>
+
+    <string name="notification_channel_name">TailDroid Webcam</string>
+    <string name="notification_channel_desc">Foreground service notification for active TailDroid webcam streaming</string>
+    <string name="notification_title_camera_active">TailDroid Camera Active</string>
+</resources>

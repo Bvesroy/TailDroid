@@ -2,9 +2,11 @@
 
 TailDroid is structured as a Swift Package (`Package.swift`, `swift-tools-version: 6.0`, `.macOS(.v14)`) with three main targets:
 
-- **`TailDroidCore`** (library): Domain models, service protocols, security validators, encrypted storage, subprocess wrappers, Tailscale/ADB/`scrcpy` managers, and the reconnection engine.
-- **`TailDroidApp`** (executable): SwiftUI `MenuBarExtra` (`LSUIElement = true`) desktop application for onboarding, live device control, diagnostics, and preferences.
+- **`TailDroidCore`** (library): Domain models, service protocols, security validators, encrypted storage, subprocess wrappers, Tailscale/ADB/`scrcpy` managers, the reconnection engine, and Continuity services (`AppBubbleManager`, `MacroRepository`/`MacroRecorder`/`MacroRunner`, `HandoffService`, `HotspotController`, `CameraStreamManager`, `VirtualCameraManager`).
+- **`TailDroidApp`** (executable): SwiftUI `MenuBarExtra` (`LSUIElement = true`) desktop application for onboarding, live device control, Continuity Hub (`ContinuityViews`), diagnostics, and preferences.
 - **`TailDroidAgent`** (executable): Lightweight headless background daemon managed by macOS `LaunchAgent` (`com.taildroid.agent`) that keeps `autoConnect` devices warm.
+- **`TailDroidCameraExtension/`** (CoreMediaIO System Extension): Native `CMIOExtension` (`com.taildroid.app.camera-extension`) exposing **TailDroid Camera** to macOS video apps (built & Developer ID signed via XcodeGen).
+- **`android-companion/`** (Android Kotlin app): Companion app providing `Intent.ACTION_SEND` HMAC URL handoff (`ShareHandoffActivity` → TCP `28766`) and CameraX/MediaCodec H.264 UDP streaming (`CameraStreamService` → UDP `28767`).
 
 ---
 

@@ -41,7 +41,7 @@
 ### 🛠️ Continuity, Hardware Controls & Security
 - 📱 **Instant Hardware Controls** — **Wake/Lock**, **Vol - / Vol + / Mute**, **Back / Home / Recents**, **Auto-Rotate**, and **Restart ADB**.
 - 📦 **Drag-and-Drop APK Install & File Transfer** — Drop `.apk` files to run `adb install -r`, or drop any file to push to `/sdcard/Download/`.
-- 📌 **Pinned App Launcher** — Pin your favorite Android apps (`pm list packages -3`) for 1-tap launching.
+- 📌 **Pinned App Launcher & Continuity Hub** — Pin favorite Android apps (`pm list packages -3`), launch floating **App Bubbles** (`--new-display` / `--start-app`), run **ADB Macros (`⌘⇧M`)**, hand off links (**`⌘⇧L`**), probe **Hotspot** state, and stream **TailDroid Camera**.
 - 📋 **Two-Way Auto Clipboard Sync & Notification Mirroring** — Syncs macOS ↔ Android clipboards and mirrors Android notifications as native macOS alerts (click to open screen).
 - 📸 **1-Click Screenshot & Screen Recording** — Saves lossless PNG screenshots and `.mp4` recordings.
 - 🔐 **Security & Touch ID Lock** — `AES-GCM` encrypted device config (`0600`) backed by macOS Keychain, strict Tailscale/LAN-only IP validation (never exposes port `5555` publicly), `ro.serialno` identity verification, and optional **Touch ID / Passcode Lock** before opening the screen.
@@ -72,6 +72,8 @@ flowchart LR
 | :--- | :--- |
 | **`⌘ ⇧ P`** | Toggle **Open / Close Phone Screen** (`scrcpy`) |
 | **`⌘ ⇧ C`** | Open **Phone Dialer & Active Call Screen** (headless, no screen share) |
+| **`⌘ ⇧ L`** | **Universal Link Handoff** (send active Safari/Chrome tab to Android) |
+| **`⌘ ⇧ M`** | Open **ADB Macros** in Continuity Hub |
 
 ---
 
@@ -116,6 +118,7 @@ swift test --filter TailDroidCoreTests
 | Guide | Description |
 | :--- | :--- |
 | [User Guide](docs/USER_GUIDE.md) | 9-step Setup Wizard walkthrough, Menu Bar tabs & troubleshooting |
+| [Continuity Hub Setup](docs/CONTINUITY_SETUP.md) | App Bubbles, Macros (`⌘⇧M`), Handoff (`⌘⇧L`), Hotspot, `TailDroid Camera` & licenses |
 | [Architecture](docs/ARCHITECTURE.md) | System topology, transport priority, `LaunchAgent` & process deduplication |
 | [Security](docs/SECURITY.md) | Tailscale/LAN IP enforcement, `CryptoKit` Keychain storage & identity checks |
 | [Reboot Limitations](docs/REBOOT_LIMITATIONS.md) | Why unrooted wireless ADB resets on Android reboot & how TailDroid recovers |

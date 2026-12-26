@@ -1,0 +1,228 @@
+package com.taildroid.companion
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.Bundle
+import android.widget.Button
+import android.widget.EditText
+import android.widget.RadioButton
+import android.widget.RadioGroup
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.launch
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var macIpInput: EditText
+    private lateinit var secretInput: EditText
+    private lateinit var lensGroup: RadioGroup
+    private lateinit var lensRearRadio: RadioButton
+    private lateinit var lensFrontRadio: RadioButton
+    private lateinit var profileGroup: RadioGroup
+    private lateinit var profile720Radio: RadioButton
+    private lateinit var profile1080Radio: RadioButton
+    private lateinit var saveButton: Button
+    private lateinit var toggleWebcamButton: Button
+    private lateinit var refreshHotspotButton: Button
+    private lateinit var hotspotStatusText: TextView
+    private lateinit var streamStatusText: TextView
+    private lateinit var batteryTempText: TextView
+
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val cameraGranted = results[Manifest.permission.CAMERA] == true ||
+            hasCameraPermission()
+        if (cameraGranted) {
+            startWebcamService()
+        } else {
+            Toast.makeText(this, R.string.camera_permission_required, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+
+        bindViews()
+        loadSavedSettings()
+        refreshHotspotStatus()
+        observeStreamStatus()
+
+        saveButton.setOnClickListener {
+            saveCurrentSettings()
+            Toast.makeText(this, R.string.settings_saved, Toast.LENGTH_SHORT).show()
+        }
+
+        toggleWebcamButton.setOnClickListener {
+            if (StreamStatusRepository.state.value.isStreaming) {
+                startService(CameraStreamService.stopIntent(this))
+            } else {
+                saveCurrentSettings()
+                val settings = CompanionConfig.load(this)
+                if (!settings.isConfigured) {
+                    Toast.makeText(this, R.string.error_unconfigured, Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                requestPermissionsAndStartWebcam()
+            }
+        }
+
+        refreshHotspotButton.setOnClickListener {
+            refreshHotspotStatus()
+        }
+    }
+
+    private fun bindViews() {
+        macIpInput = findViewById(R.id.macTailscaleIpInput)
+        secretInput = findViewById(R.id.sharedSecretInput)
+        lensGroup = findViewById(R.id.lensRadioGroup)
+        lensRearRadio = findViewById(R.id.lensRearRadio)
+        lensFrontRadio = findViewById(R.id.lensFrontRadio)
+        profileGroup = findViewById(R.id.profileRadioGroup)
+        profile720Radio = findViewById(R.id.profile720Radio)
+        profile1080Radio = findViewById(R.id.profile1080Radio)
+        saveButton = findViewById(R.id.saveConfigButton)
+        toggleWebcamButton = findViewById(R.id.toggleWebcamButton)
+        refreshHotspotButton = findViewById(R.id.refreshHotspotButton)
+        hotspotStatusText = findViewById(R.id.hotspotStatusText)
+        streamStatusText = findViewById(R.id.streamStatusText)
+        batteryTempText = findViewById(R.id.batteryTempText)
+    }
+
+    private fun loadSavedSettings() {
+        val settings = CompanionConfig.load(this)
+        macIpInput.setText(settings.macTailscaleIp)
+        secretInput.setText(settings.sharedSecret)
+        if (settings.cameraLens == CameraLens.FRONT) {
+            lensFrontRadio.isChecked = true
+        } else {
+            lensRearRadio.isChecked = true
+        }
+        if (settings.cameraProfile == CameraProfile.P1080_30) {
+            profile1080Radio.isChecked = true
+        } else {
+            profile720Radio.isChecked = true
+        }
+    }
+
+    private fun saveCurrentSettings() {
+        val lens = if (lensGroup.checkedRadioButtonId == R.id.lensFrontRadio) {
+            CameraLens.FRONT
+        } else {
+            CameraLens.REAR
+        }
+        val profile = if (profileGroup.checkedRadioButtonId == R.id.profile1080Radio) {
+            CameraProfile.P1080_30
+        } else {
+            CameraProfile.P720_30
+        }
+        CompanionConfig.save(
+            this,
+            CompanionSettings(
+                macTailscaleIp = macIpInput.text.toString().trim(),
+                sharedSecret = secretInput.text.toString().trim(),
+                cameraLens = lens,
+                cameraProfile = profile
+            )
+        )
+    }
+
+    private fun requestPermissionsAndStartWebcam() {
+        val missing = mutableListOf<String>()
+        if (!hasCameraPermission()) {
+            missing.add(Manifest.permission.CAMERA)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            missing.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+
+        if (missing.isEmpty()) {
+            startWebcamService()
+        } else {
+            permissionLauncher.launch(missing.toTypedArray())
+        }
+    }
+
+    private fun hasCameraPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+
+    private fun startWebcamService() {
+        ContextCompat.startForegroundService(this, CameraStreamService.startIntent(this))
+    }
+
+    private fun observeStreamStatus() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                StreamStatusRepository.state.collect { state ->
+                    toggleWebcamButton.setText(
+                        if (state.isStreaming) R.string.stop_webcam else R.string.start_webcam
+                    )
+                    val summary = buildString {
+                        append(state.statusMessage)
+                        if (state.isStreaming) {
+                            append(" (frames: ").append(state.framesSent).append(")")
+                        }
+                        if (!state.errorMessage.isNullOrBlank()) {
+                            append("\n").append(state.errorMessage)
+                        }
+                    }
+                    streamStatusText.text = summary
+                    batteryTempText.text = state.batteryTempC?.let {
+                        getString(R.string.battery_temp_format, it)
+                    } ?: getString(R.string.battery_temp_unknown)
+                }
+            }
+        }
+    }
+
+    private fun refreshHotspotStatus() {
+        val status = queryHotspotStatus()
+        hotspotStatusText.text = status
+    }
+
+    private fun queryHotspotStatus(): String {
+        val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+        val apEnabled = runCatching {
+            val method = wifiManager?.javaClass?.getDeclaredMethod("isWifiApEnabled")
+            method?.isAccessible = true
+            method?.invoke(wifiManager) as? Boolean
+        }.getOrNull()
+
+        if (apEnabled == true) {
+            return getString(R.string.hotspot_enabled)
+        }
+
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val activeNetwork = cm?.activeNetwork
+        val caps = activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        val transport = when {
+            caps == null -> "No active network"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "Tailscale / VPN active"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi active"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Cellular active"
+            else -> "Connected"
+        }
+
+        return if (apEnabled == false) {
+            getString(R.string.hotspot_disabled_with_net, transport)
+        } else {
+            getString(R.string.hotspot_unknown_with_net, transport)
+        }
+    }
+}

@@ -54,6 +54,16 @@ Configurable per device and applied automatically when `scrcpy` launches:
 - **Audio (`audioEnabled`)**: Stream device audio to your Mac (passes `--no-audio` when disabled).
 - **Keyboard & Mouse Input (`keyboardInput`, `mouseInput`)**: Control whether Mac input events are forwarded.
 
+### Continuity Hub
+Open the **Continuity** tab (or use global shortcuts) to access:
+- **App Bubbles**: Launch individual Android apps in floating `scrcpy` virtual displays (`compact`, `wide`, `mini`) with automatic fallback guidance for unsupported apps.
+- **Macros (`⌘⇧M`)**: Record normalized-coordinate ADB workflows via `CGEventTap` (with Accessibility) or the manual step editor, with built-in OTP/password/payment blocking.
+- **Universal Link Handoff (`⌘⇧L`)**: Send the active Safari or Chrome tab to Android over ADB, or receive links from `android-companion/` via Android's Share sheet.
+- **Hotspot**: Probe Android SoftAP state and open Android Tethering settings when OEM/unrooted policies block programmatic toggling.
+- **TailDroid Camera**: Stream CameraX/MediaCodec H.264 video from `android-companion/` over UDP (`28767`) into the `TailDroidCameraExtension` CoreMediaIO virtual webcam.
+
+See [Continuity Hub Setup & Reference](CONTINUITY_SETUP.md) for permissions, Xcode signing, and protocol details.
+
 ### Device Utilities
 - **Clipboard Sync (`clipboardSync`)**: Sync clipboard automatically during `scrcpy` sessions, or manually push/pull clipboard text (`syncClipboardToDevice` / `pullClipboardFromDevice`).
 - **File Transfer**:

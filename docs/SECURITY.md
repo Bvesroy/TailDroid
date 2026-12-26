@@ -53,3 +53,12 @@ You can revoke a device's pairing at any time from the TailDroid menu bar (`Conn
 3. Removes the `PairedDevice` entry from `EncryptedConfigStore` (`devices.enc`).
 
 To completely revoke ADB trust on the Android side as well, open **Developer Options -> Revoke USB debugging authorizations** on your Android device.
+
+---
+
+## 5. Continuity Hub Security Boundaries
+
+- **Handoff HMAC & Replay Protection**: `HandoffService` (`28766/tcp`) accepts connections only from Tailscale (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`), RFC1918 LAN, or loopback endpoints, validates `http`/`https` URLs, and verifies constant-time **HMAC-SHA256** signatures within a **5-minute (`300s`)** replay window.
+- **Macro Safety Safeguards**: `MacroRunner` blocks `inputText` steps matching OTP, 2FA/MFA, password, PIN, card, or payment auto-approval patterns, and `ADBClient.inputText` strips control characters and shell-quotes input.
+- **Scoped `CGEventTap`**: Macro recording uses a listen-only `CGEventTap` scoped to the target window frame only when Accessibility permission is granted (`AXIsProcessTrusted()`).
+- **Camera Extension Signing**: `TailDroidCameraExtension` requires Xcode **Developer ID Application** signing, Hardened Runtime, `com.apple.developer.system-extension.install`, and explicit user approval in macOS System Settings.

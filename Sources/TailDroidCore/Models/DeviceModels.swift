@@ -39,6 +39,13 @@ public enum DeviceConnectionState: Sendable, Codable, Equatable, Hashable {
         return false
     }
 
+    public var activeTarget: String? {
+        if case let .connected(_, target) = self {
+            return target
+        }
+        return nil
+    }
+
     public var statusDescription: String {
         switch self {
         case .disconnected:

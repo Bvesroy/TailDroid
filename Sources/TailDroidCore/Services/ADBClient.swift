@@ -881,7 +881,7 @@ public struct ADBClient: ADBServicing, Sendable {
 
     // MARK: - Helpers
 
-    private func runADB(
+    func runADB(
         _ arguments: [String],
         timeout: TimeInterval? = nil
     ) async throws -> ProcessResult {
@@ -892,7 +892,7 @@ public struct ADBClient: ADBServicing, Sendable {
         )
     }
 
-    private func nonEmptyDetail(_ result: ProcessResult) -> String {
+    func nonEmptyDetail(_ result: ProcessResult) -> String {
         let err = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
         if !err.isEmpty { return err }
         let out = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -900,7 +900,7 @@ public struct ADBClient: ADBServicing, Sendable {
         return "exit code \(result.exitCode)"
     }
 
-    private func mappedADBError(
+    func mappedADBError(
         target: String,
         command: String,
         result: ProcessResult
@@ -918,7 +918,7 @@ public struct ADBClient: ADBServicing, Sendable {
         return .adbCommandFailed(command: command, stderr: nonEmptyDetail(result))
     }
 
-    private static func shellQuote(_ value: String) -> String {
+    static func shellQuote(_ value: String) -> String {
         "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 

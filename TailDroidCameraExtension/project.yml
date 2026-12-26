@@ -1,0 +1,67 @@
+name: TailDroid
+options:
+  bundleIdPrefix: com.taildroid
+  deploymentTarget:
+    macOS: "14.0"
+  xcodeVersion: "16.0"
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MACOSX_DEPLOYMENT_TARGET: "14.0"
+    ENABLE_HARDENED_RUNTIME: YES
+
+packages:
+  TailDroidPackage:
+    path: ..
+
+targets:
+  TailDroidApp:
+    type: application
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: ../Sources/TailDroidApp
+      - path: ../Resources/AppIcon.icns
+      - path: ../Resources/taildroid-mic.dex
+    info:
+      path: ../Resources/Info.plist
+    entitlements:
+      path: TailDroidApp.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.taildroid.app
+        PRODUCT_NAME: TailDroid
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "Developer ID Application"
+        OTHER_CODE_SIGN_FLAGS: "--timestamp --options=runtime"
+    dependencies:
+      - package: TailDroidPackage
+        product: TailDroidCore
+      - target: TailDroidCameraExtension
+        embed: true
+        codeSign: true
+
+  TailDroidCameraExtension:
+    type: system-extension
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: main.swift
+      - path: CameraProvider.swift
+    info:
+      path: Info.plist
+    entitlements:
+      path: TailDroidCameraExtension.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.taildroid.app.camera-extension
+        PRODUCT_NAME: TailDroidCameraExtension
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "Developer ID Application"
+        OTHER_CODE_SIGN_FLAGS: "--timestamp --options=runtime"
+    dependencies:
+      - sdk: CoreMediaIO.framework
+      - sdk: CoreMedia.framework
+      - sdk: CoreVideo.framework
+      - sdk: Foundation.framework

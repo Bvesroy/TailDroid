@@ -82,6 +82,10 @@ struct MenuBarView: View {
         .onDrop(of: [.fileURL], isTargeted: $viewState.isDropTargeted) { providers in
             handleDrop(providers: providers)
         }
+        .onChange(of: appState.continuityTriggerNonce) { _, _ in
+            openWindow(id: "continuity-window")
+            NSApp.activate(ignoringOtherApps: true)
+        }
     }
 
     private var dropOverlay: some View {
@@ -531,6 +535,8 @@ struct MenuBarView: View {
                     .controlSize(.small)
                 }
 
+                continuityHubCard
+
                 DeviceControlsView(
                     appState: appState,
                     device: device,
@@ -546,6 +552,86 @@ struct MenuBarView: View {
                 diagnostic: appState.selectedDiagnostic
             )
         }
+    }
+
+    private var continuityHubCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("Continuity Hub", systemImage: "rectangle.3.group")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button {
+                    openWindow(id: "continuity-window")
+                    NSApp.activate(ignoringOtherApps: true)
+                } label: {
+                    Image(systemName: "arrow.up.forward.app")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Open Continuity Hub")
+            }
+
+            LazyVGrid(
+                columns: [
+                    GridItem(.adaptive(minimum: 98), spacing: 6)
+                ],
+                alignment: .leading,
+                spacing: 6
+            ) {
+                continuityQuickPill(title: "App Bubbles", icon: "macwindow.on.rectangle") {
+                    appState.continuitySelectedTab = "bubbles"
+                }
+                continuityQuickPill(title: "Macros ⌘⇧M", icon: "bolt.horizontal.fill") {
+                    appState.continuitySelectedTab = "macros"
+                }
+                continuityQuickPill(title: "Handoff ⌘⇧L", icon: "arrow.left.arrow.right") {
+                    appState.continuitySelectedTab = "handoff"
+                }
+                continuityQuickPill(title: "Hotspot", icon: "personalhotspot") {
+                    appState.continuitySelectedTab = "hotspot"
+                }
+                continuityQuickPill(title: "Webcam", icon: "web.camera") {
+                    appState.continuitySelectedTab = "webcam"
+                }
+            }
+        }
+        .padding(10)
+        .modernCard()
+    }
+
+    private func continuityQuickPill(
+        title: String,
+        icon: String,
+        selectTab: @escaping () -> Void
+    ) -> some View {
+        Button {
+            selectTab()
+            openWindow(id: "continuity-window")
+            NSApp.activate(ignoringOtherApps: true)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                Text(title)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(Color.primary.opacity(0.06))
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .stroke(Color.primary.opacity(0.09), lineWidth: 0.5)
+            )
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - Helpers

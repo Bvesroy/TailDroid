@@ -32,6 +32,13 @@ public final class AppState: ObservableObject {
     public let clipboardSyncWatcher: ClipboardSyncWatcher
     public let macMicStreamer = MacMicStreamer()
     public let callScheduler = CallSchedulerEngine()
+    public let appBubbleManager = AppBubbleManager()
+    public let macroRecorder = MacroRecorder()
+    public let macroRunner = MacroRunner()
+    public let handoffService = HandoffService()
+    public let hotspotController = HotspotController()
+    public let cameraStreamManager = CameraStreamManager()
+    public let virtualCameraManager = VirtualCameraManager()
 
     @Published public var selectedDeviceID: UUID?
     @Published public var recoveryDeviceID: UUID?
@@ -55,6 +62,9 @@ public final class AppState: ObservableObject {
     @Published public var isGoogleSignedIn: Bool = GoogleOAuthService.loadTokens() != nil
     @Published public var logcatText: String = ""
     @Published public var dialerTriggerNonce: Int = 0
+    @Published public var macros: [MacroDefinition] = MacroRepository.loadMacros()
+    @Published public var continuityTriggerNonce: Int = 0
+    @Published public var continuitySelectedTab: String = "bubbles"
     @Published public var statusMessage: String?
     @Published public var errorMessage: String?
     @Published public var isPerformingAction: Bool = false
@@ -141,6 +151,15 @@ public final class AppState: ObservableObject {
         self.hotkeyManager.onDialerTrigger = { [weak self] in
             self?.showDialer()
         }
+        self.hotkeyManager.onHandoffTrigger = { [weak self] in
+            self?.openContinuity(tab: "handoff")
+            Task { @MainActor [weak self] in
+                await self?.sendActiveTabToPhone()
+            }
+        }
+        self.hotkeyManager.onMacroTrigger = { [weak self] in
+            self?.openContinuity(tab: "macros")
+        }
 
         self.notificationMirrorService.onNotificationClicked = { [weak self] deviceID in
             Task { @MainActor [weak self] in
@@ -180,6 +199,54 @@ public final class AppState: ObservableObject {
                 self?.objectWillChange.send()
             }
             .store(in: &cancellables)
+
+        let continuityPublishers: [AnyPublisher<Void, Never>] = [
+            appBubbleManager.objectWillChange.eraseToAnyPublisher(),
+            macroRecorder.objectWillChange.eraseToAnyPublisher(),
+            macroRunner.objectWillChange.eraseToAnyPublisher(),
+            handoffService.objectWillChange.eraseToAnyPublisher(),
+            hotspotController.objectWillChange.eraseToAnyPublisher(),
+            cameraStreamManager.objectWillChange.eraseToAnyPublisher(),
+            virtualCameraManager.objectWillChange.eraseToAnyPublisher()
+        ]
+        for publisher in continuityPublishers {
+            publisher
+                .receive(on: RunLoop.main)
+                .sink { [weak self] _ in
+                    self?.objectWillChange.send()
+                }
+                .store(in: &cancellables)
+        }
+
+        virtualCameraManager.$extensionStatus
+            .receive(on: RunLoop.main)
+            .sink { [weak self] status in
+                self?.cameraStreamManager.updateExtensionStatus(status)
+            }
+            .store(in: &cancellables)
+
+        handoffService.startAuthenticatedListener(
+            sharedSecretProvider: { [store] in
+                guard let devices = try? store.loadDevices(),
+                      let device = devices.first(where: { $0.isPaired }) ?? devices.first else {
+                    return nil
+                }
+                if let hardwareSerial = device.hardwareSerial?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !hardwareSerial.isEmpty {
+                    return hardwareSerial
+                }
+                let serial = device.serial.trimmingCharacters(in: .whitespacesAndNewlines)
+                return serial.isEmpty ? device.id.uuidString : serial
+            },
+            onReceive: { [weak self] payload in
+                guard let self else { return }
+                self.handoffService.recordIncoming(payload)
+                self.postHandoffNotification(for: payload)
+                if self.handoffService.preferences.autoOpenOnMac {
+                    self.openHandoffOnMac(payload)
+                }
+            }
+        )
     }
 
     deinit {

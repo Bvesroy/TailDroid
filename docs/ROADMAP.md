@@ -12,6 +12,7 @@ This document outlines the 4-phase roadmap for TailDroid beyond the core USB / L
 | **Phase 2** | Smart Tailscale & Network Intelligence | Completed |
 | **Phase 3** | Notifications & Continuity | Completed |
 | **Phase 4** | Security & Distribution Polish | Completed |
+| **Phase 5** | Continuity Hub, Companion & Virtual Webcam | Completed |
 
 ---
 
@@ -65,3 +66,15 @@ This document outlines the 4-phase roadmap for TailDroid beyond the core USB / L
   - Optional macOS LocalAuthentication (Touch ID / system password) gate before unlocking device mirroring, file transfer, or pairing management.
 - **Custom `.icns` Icon & Signed `.dmg` Packager**
   - Dedicated application icon asset (`TailDroid.icns`) and automated `.dmg` packaging script with Developer ID signing and notarization support.
+
+---
+
+## Phase 5: Continuity Hub, Companion & Virtual Webcam
+**Status:** Completed
+
+- **Continuity Hub (`App Bubbles`, `Macros ⌘⇧M`, `Handoff ⌘⇧L`, `Hotspot`, `TailDroid Camera`)**
+  - Floating `scrcpy --new-display` / `--start-app` **App Bubbles** with `compact`/`wide`/`mini` presets and unsupported-app fallback.
+  - Normalized-coordinate **ADB Macros (`⌘⇧M`)** with optional `CGEventTap` capture, manual editor, and OTP/password/payment safeguards.
+  - Bidirectional **Universal Link Handoff (`⌘⇧L`)** with Safari/Chrome AppleScript support and HMAC-authenticated `android-companion/` Share receiver (`28766/tcp`).
+  - **Hotspot** capability probe (`cmd wifi status` / `dumpsys wifi`) with honest Android Tethering settings fallback.
+  - **TailDroid Camera** (`TailDroidCameraExtension/` CoreMediaIO `CMIOExtension` + `android-companion/` CameraX/MediaCodec H.264 UDP `28767` streamer). See [Continuity Hub Setup](CONTINUITY_SETUP.md).
