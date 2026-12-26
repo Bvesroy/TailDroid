@@ -33,6 +33,9 @@ private final class PhoneDialerViewState: ObservableObject {
     // Contacts Import & Google Sync
     @Published var showContactsImport: Bool = false
     @Published var googleAccessToken: String = ""
+    @Published var googleClientID: String = ""
+    @Published var googleClientSecret: String = ""
+    @Published var showManualGoogleToken: Bool = false
 }
 
 struct PhoneDialerView: View {
@@ -1169,18 +1172,95 @@ struct PhoneDialerView: View {
                 .buttonStyle(.plain)
             }
 
-            HStack(spacing: 6) {
-                SecureField("Google OAuth2 Access Token", text: $viewState.googleAccessToken)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 11))
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Google Contacts (OAuth2)")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
 
-                Button("Sync") {
-                    let token = viewState.googleAccessToken
-                    Task { await appState.syncGoogleContacts(accessToken: token) }
+                if appState.isGoogleSignedIn {
+                    HStack(spacing: 6) {
+                        statusTag("Google Connected", color: .green)
+                        if let lastSyncedAt = appState.googleOAuthConfig.lastSyncedAt {
+                            Text("Synced \(lastSyncedAt, style: .relative) ago")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                    }
+
+                    HStack(spacing: 8) {
+                        Toggle(
+                            "Auto-Sync",
+                            isOn: Binding(
+                                get: { appState.googleOAuthConfig.autoSyncEnabled },
+                                set: { appState.setGoogleAutoSyncEnabled($0) }
+                            )
+                        )
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
+                        .font(.system(size: 10.5, weight: .medium))
+
+                        Spacer()
+
+                        Button("Sync Now") {
+                            Task { await appState.syncGoogleContactsWithSavedAccount(silent: false) }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+
+                        Button("Sign Out") {
+                            appState.signOutGoogleContacts()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                } else {
+                    TextField("Google OAuth Client ID (.apps.googleusercontent.com)", text: $viewState.googleClientID)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 11))
+                        .onAppear {
+                            if viewState.googleClientID.isEmpty, !appState.googleOAuthConfig.clientID.isEmpty {
+                                viewState.googleClientID = appState.googleOAuthConfig.clientID
+                            }
+                        }
+
+                    SecureField("Client Secret (optional for iOS/PKCE)", text: $viewState.googleClientSecret)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 11))
+
+                    Button {
+                        let clientID = viewState.googleClientID
+                        let clientSecret = viewState.googleClientSecret.isEmpty ? nil : viewState.googleClientSecret
+                        Task { await appState.signInWithGoogle(clientID: clientID, clientSecret: clientSecret) }
+                    } label: {
+                        Label("Sign in with Google", systemImage: "person.badge.key.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(viewState.googleClientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .disabled(viewState.googleAccessToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                DisclosureGroup("Manual Access Token", isExpanded: $viewState.showManualGoogleToken) {
+                    HStack(spacing: 6) {
+                        SecureField("Google OAuth2 Access Token", text: $viewState.googleAccessToken)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 11))
+
+                        Button("Sync") {
+                            let token = viewState.googleAccessToken
+                            Task { await appState.syncGoogleContacts(accessToken: token) }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(viewState.googleAccessToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                    .padding(.top, 4)
+                }
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(.secondary)
             }
         }
         .padding(10)

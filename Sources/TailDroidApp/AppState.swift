@@ -49,6 +49,8 @@ public final class AppState: ObservableObject {
     @Published public var incomingCallState: IncomingCallState = .idle
     @Published public var callLogEntries: [CallLogEntry] = []
     @Published public var contacts: [AndroidContact] = []
+    @Published public var googleOAuthConfig: GoogleOAuthConfig = GoogleOAuthService.loadConfig()
+    @Published public var isGoogleSignedIn: Bool = GoogleOAuthService.loadTokens() != nil
     @Published public var logcatText: String = ""
     @Published public var dialerTriggerNonce: Int = 0
     @Published public var statusMessage: String?
@@ -60,6 +62,7 @@ public final class AppState: ObservableObject {
     private var cancellables: Set<AnyCancellable> = []
     nonisolated(unsafe) private var notificationPollingTask: Task<Void, Never>?
     nonisolated(unsafe) private var callPollingTask: Task<Void, Never>?
+    nonisolated(unsafe) private var googleSyncTask: Task<Void, Never>?
     private static let globalHotkeyDefaultsKey = "com.taildroid.globalHotkeyEnabled"
     private static let autoClipboardDefaultsKey = "com.taildroid.autoClipboardSyncEnabled"
     private static let requireScreenAuthDefaultsKey = "com.taildroid.requireScreenAuth"
@@ -152,6 +155,7 @@ public final class AppState: ObservableObject {
         syncContinuityServices()
         startIncomingCallPolling()
         contacts = ContactsImportService.loadSavedContacts()
+        startGoogleContactsAutoSyncLoop()
 
         callScheduler.objectWillChange
             .receive(on: RunLoop.main)
@@ -164,6 +168,7 @@ public final class AppState: ObservableObject {
     deinit {
         notificationPollingTask?.cancel()
         callPollingTask?.cancel()
+        googleSyncTask?.cancel()
     }
 
     // MARK: - Derived State
@@ -531,6 +536,113 @@ public final class AppState: ObservableObject {
             statusMessage = "Synced \(imported.count) Google Contact(s)."
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    public func signInWithGoogle(clientID: String, clientSecret: String?) async {
+        clearFeedback()
+        let trimmedID = clientID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedID.isEmpty else {
+            errorMessage = "Google OAuth Client ID is required."
+            return
+        }
+        let trimmedSecret = clientSecret?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedSecret = (trimmedSecret?.isEmpty == false) ? trimmedSecret : nil
+
+        googleOAuthConfig.clientID = trimmedID
+        googleOAuthConfig.clientSecret = normalizedSecret
+        GoogleOAuthService.saveConfig(googleOAuthConfig)
+
+        do {
+            let verifier = GoogleOAuthService.generateCodeVerifier()
+            let challenge = GoogleOAuthService.codeChallenge(for: verifier)
+            let state = UUID().uuidString
+            let scheme = GoogleOAuthService.callbackScheme(for: trimmedID)
+            let redirectURI = GoogleOAuthService.redirectURI(for: trimmedID)
+
+            let authURL = try GoogleOAuthService.buildAuthorizationURL(
+                clientID: trimmedID,
+                redirectURI: redirectURI,
+                codeChallenge: challenge,
+                state: state
+            )
+            let callbackURL = try await GoogleOAuthSignInCoordinator.shared.authenticate(
+                authURL: authURL,
+                callbackScheme: scheme
+            )
+            let code = try GoogleOAuthService.parseCallbackURL(callbackURL, expectedState: state)
+            let tokens = try await GoogleOAuthService.exchangeCodeForTokens(
+                code: code,
+                clientID: trimmedID,
+                clientSecret: normalizedSecret,
+                redirectURI: redirectURI,
+                codeVerifier: verifier
+            )
+            try GoogleOAuthService.saveTokens(tokens)
+            isGoogleSignedIn = true
+            await syncGoogleContactsWithSavedAccount(silent: false)
+            startGoogleContactsAutoSyncLoop()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func syncGoogleContactsWithSavedAccount(silent: Bool = false) async {
+        if !silent {
+            clearFeedback()
+        }
+        do {
+            let accessToken = try await GoogleOAuthService.validAccessToken(config: googleOAuthConfig)
+            let imported = try await ContactsImportService.fetchGoogleContacts(accessToken: accessToken)
+            if !imported.isEmpty {
+                let saved = ContactsImportService.loadSavedContacts()
+                let mergedSaved = ContactsImportService.mergeContacts(existing: saved, incoming: imported)
+                try ContactsImportService.saveContacts(mergedSaved)
+                contacts = ContactsImportService.mergeContacts(existing: contacts, incoming: imported)
+            }
+            googleOAuthConfig.lastSyncedAt = Date()
+            GoogleOAuthService.saveConfig(googleOAuthConfig)
+            if !silent {
+                statusMessage = imported.isEmpty
+                    ? "Google Contacts synced (0 contacts with phone numbers)."
+                    : "Synced \(imported.count) Google Contact(s)."
+            }
+        } catch {
+            if !silent {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    public func setGoogleAutoSyncEnabled(_ enabled: Bool) {
+        googleOAuthConfig.autoSyncEnabled = enabled
+        GoogleOAuthService.saveConfig(googleOAuthConfig)
+        startGoogleContactsAutoSyncLoop()
+    }
+
+    public func signOutGoogleContacts() {
+        GoogleOAuthService.deleteTokens()
+        isGoogleSignedIn = false
+        googleSyncTask?.cancel()
+        googleSyncTask = nil
+        statusMessage = "Signed out of Google Contacts."
+    }
+
+    private func startGoogleContactsAutoSyncLoop() {
+        googleSyncTask?.cancel()
+        googleSyncTask = nil
+        guard isGoogleSignedIn && googleOAuthConfig.autoSyncEnabled else { return }
+
+        googleSyncTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self else { break }
+                let intervalMinutes = max(5, self.googleOAuthConfig.syncIntervalMinutes)
+                let intervalNanoseconds = UInt64(intervalMinutes) * 60 * 1_000_000_000
+                try? await Task.sleep(nanoseconds: intervalNanoseconds)
+                guard !Task.isCancelled else { break }
+                guard self.isGoogleSignedIn && self.googleOAuthConfig.autoSyncEnabled else { break }
+                await self.syncGoogleContactsWithSavedAccount(silent: true)
+            }
         }
     }
 
