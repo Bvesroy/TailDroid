@@ -57,5 +57,27 @@ struct TailDroidApp: App {
             .frame(minWidth: 460, minHeight: 380)
         }
         .windowResizability(.contentSize)
+
+        Window("TailDroid Tools", id: "tools-window") {
+            Group {
+                if let device = appState.selectedDevice {
+                    ScrollView {
+                        DeviceControlsView(
+                            appState: appState,
+                            device: device,
+                            isConnected: appState.selectedState.isConnected,
+                            mode: .tools
+                        )
+                        .padding(16)
+                    }
+                    .frame(width: 400, height: 520)
+                } else {
+                    Text("No connected device")
+                        .foregroundStyle(.secondary)
+                        .frame(width: 400, height: 520)
+                }
+            }
+        }
+        .windowResizability(.contentSize)
     }
 }

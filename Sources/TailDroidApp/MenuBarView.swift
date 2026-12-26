@@ -66,6 +66,10 @@ struct MenuBarView: View {
                 feedbackToast(text: statusMessage, isError: false)
             }
 
+            if let progress = appState.fileTransferProgress {
+                fileTransferProgressCard(progress: progress)
+            }
+
             footerBar
         }
         .padding(14)
@@ -513,12 +517,27 @@ struct MenuBarView: View {
                 mode: .audio
             )
         case .tools:
-            DeviceControlsView(
-                appState: appState,
-                device: device,
-                isConnected: state.isConnected,
-                mode: .tools
-            )
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Spacer()
+                    Button {
+                        openWindow(id: "tools-window")
+                        NSApp.activate(ignoringOtherApps: true)
+                    } label: {
+                        Label("Pop Out Tools", systemImage: "arrow.up.forward.app")
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+
+                DeviceControlsView(
+                    appState: appState,
+                    device: device,
+                    isConnected: state.isConnected,
+                    mode: .tools
+                )
+            }
         case .diagnostics:
             DiagnosticsView(
                 appState: appState,
@@ -702,6 +721,25 @@ struct MenuBarView: View {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .stroke(color.opacity(0.22), lineWidth: 0.5)
         )
+    }
+
+    private func fileTransferProgressCard(progress: Double) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text(appState.fileTransferLabel ?? "Transferring...")
+                    .font(.system(size: 11, weight: .medium))
+                    .lineLimit(1)
+                Spacer()
+                Text("\(Int((progress * 100).rounded()))%")
+                    .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            ProgressView(value: progress)
+                .progressViewStyle(.linear)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .modernCard()
     }
 
     // MARK: - Footer

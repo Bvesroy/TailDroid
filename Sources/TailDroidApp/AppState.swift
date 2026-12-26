@@ -58,6 +58,8 @@ public final class AppState: ObservableObject {
     @Published public var statusMessage: String?
     @Published public var errorMessage: String?
     @Published public var isPerformingAction: Bool = false
+    @Published public var fileTransferProgress: Double?
+    @Published public var fileTransferLabel: String?
 
     private let screenLockAuth = ScreenLockAuthService()
     private var micInjectorPID: Int32?
@@ -71,6 +73,7 @@ public final class AppState: ObservableObject {
     private var lastSyncedClipboardText: String = ""
     private var lastPasteboardChangeCount: Int = NSPasteboard.general.changeCount
     private var preCallPreferencesByDevice: [UUID: DisplayPreferences] = [:]
+    private var fileTransferResetTask: Task<Void, Never>?
     private static let globalHotkeyDefaultsKey = "com.taildroid.globalHotkeyEnabled"
     private static let autoClipboardDefaultsKey = "com.taildroid.autoClipboardSyncEnabled"
     private static let autoClipboardSyncKey = "TailDroid.AutoClipboardSync"
@@ -1012,8 +1015,16 @@ public final class AppState: ObservableObject {
         guard await authorizeScreenAccessIfRequired(for: deviceID) else { return }
         isPerformingAction = true
         defer { isPerformingAction = false }
-        if let device = devices.first(where: { $0.id == deviceID }), device.preferences.streamMode == .audioOnly {
-            await restorePreCallStreamPreferences(for: deviceID)
+        if let device = devices.first(where: { $0.id == deviceID }),
+           device.preferences.streamMode == .audioOnly || device.preferences.virtualDisplayEnabled {
+            await scrcpyManager.stopAll()
+            var restored = preCallPreferencesByDevice.removeValue(forKey: deviceID) ?? device.preferences
+            restored.streamMode = .mirror
+            restored.virtualDisplayEnabled = false
+            if restored.audioSource == .voiceCallDownlink {
+                restored.audioSource = .playback
+            }
+            await connectionManager.updatePreferences(deviceID: deviceID, preferences: restored)
         }
         do {
             try await connectionManager.openScreen(deviceID: deviceID, recordURL: nil)
@@ -1110,10 +1121,17 @@ public final class AppState: ObservableObject {
         let remotePath = "/sdcard/Download/\(localURL.lastPathComponent)"
         isPerformingAction = true
         defer { isPerformingAction = false }
+        fileTransferResetTask?.cancel()
+        fileTransferLabel = "Sending \(localURL.lastPathComponent)..."
+        fileTransferProgress = 0.0
         do {
             try await connectionManager.pushFile(deviceID: deviceID, localURL: localURL, remotePath: remotePath)
+            fileTransferProgress = 1.0
             statusMessage = "Sent \(localURL.lastPathComponent) to \(remotePath)."
+            scheduleFileTransferReset()
         } catch {
+            fileTransferProgress = nil
+            fileTransferLabel = nil
             errorMessage = error.localizedDescription
         }
     }
@@ -1132,12 +1150,20 @@ public final class AppState: ObservableObject {
 
         guard panel.runModal() == .OK, let localURL = panel.url else { return }
 
+        let filename = URL(fileURLWithPath: trimmed).lastPathComponent
         isPerformingAction = true
         defer { isPerformingAction = false }
+        fileTransferResetTask?.cancel()
+        fileTransferLabel = "Pulling \(filename)..."
+        fileTransferProgress = 0.0
         do {
             try await connectionManager.pullFile(deviceID: deviceID, remotePath: trimmed, localURL: localURL)
+            fileTransferProgress = 1.0
             statusMessage = "Saved file to \(localURL.lastPathComponent)."
+            scheduleFileTransferReset()
         } catch {
+            fileTransferProgress = nil
+            fileTransferLabel = nil
             errorMessage = error.localizedDescription
         }
     }
@@ -1257,17 +1283,37 @@ public final class AppState: ObservableObject {
         }
     }
 
+    private func scheduleFileTransferReset() {
+        fileTransferResetTask?.cancel()
+        fileTransferResetTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            guard !Task.isCancelled else { return }
+            self?.fileTransferProgress = nil
+            self?.fileTransferLabel = nil
+        }
+    }
+
     public func handleDroppedURLs(_ urls: [URL], for deviceID: UUID) async {
         guard !urls.isEmpty else { return }
         clearFeedback()
         isPerformingAction = true
         defer { isPerformingAction = false }
 
+        fileTransferResetTask?.cancel()
+        fileTransferProgress = 0.0
+
         var installedCount = 0
         var pushedCount = 0
         do {
-            for url in urls {
-                if url.pathExtension.lowercased() == "apk" {
+            for (idx, url) in urls.enumerated() {
+                let isAPK = url.pathExtension.lowercased() == "apk"
+                let verb = isAPK ? "Installing" : "Sending"
+                if urls.count > 1 {
+                    fileTransferLabel = "\(verb) \(idx + 1)/\(urls.count): \(url.lastPathComponent)"
+                } else {
+                    fileTransferLabel = "\(verb) \(url.lastPathComponent)..."
+                }
+                if isAPK {
                     try await connectionManager.installAPK(deviceID: deviceID, apkURL: url)
                     installedCount += 1
                 } else {
@@ -1278,6 +1324,7 @@ public final class AppState: ObservableObject {
                     }
                     pushedCount += 1
                 }
+                fileTransferProgress = Double(idx + 1) / Double(max(1, urls.count))
             }
             if installedCount > 0 && pushedCount > 0 {
                 statusMessage = "Installed \(installedCount) APK(s) and sent \(pushedCount) file(s)."
@@ -1290,7 +1337,10 @@ public final class AppState: ObservableObject {
                     ? "Sent \(urls[0].lastPathComponent) to /sdcard/Download/."
                     : "Sent \(pushedCount) files to /sdcard/Download/."
             }
+            scheduleFileTransferReset()
         } catch {
+            fileTransferProgress = nil
+            fileTransferLabel = nil
             errorMessage = error.localizedDescription
         }
     }

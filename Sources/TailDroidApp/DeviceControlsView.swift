@@ -12,6 +12,7 @@ private final class DeviceControlsViewState: ObservableObject {
     @Published var newAppPackage: String = ""
     @Published var installedPackages: [String] = []
     @Published var isLoadingPackages: Bool = false
+    @Published var appSearchQuery: String = ""
 }
 
 struct DeviceControlsView: View {
@@ -26,6 +27,7 @@ struct DeviceControlsView: View {
     let isConnected: Bool
     let mode: Mode
 
+    @Environment(\.openWindow) private var openWindow
     @StateObject private var viewState = DeviceControlsViewState()
 
     private let fpsOptions = [30, 60, 90, 120]
@@ -732,14 +734,15 @@ struct DeviceControlsView: View {
             } else if !device.pinnedApps.isEmpty {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
                     ForEach(device.pinnedApps) { app in
+                        let info = friendlyAppInfo(for: app.packageName)
                         HStack(spacing: 4) {
                             Button {
                                 Task { await appState.launchPinnedApp(app, deviceID: device.id) }
                             } label: {
                                 HStack(spacing: 5) {
-                                    Image(systemName: "app.badge.fill")
+                                    Image(systemName: info.icon)
                                         .font(.system(size: 10.5))
-                                        .foregroundStyle(isConnected ? Color.accentColor : .secondary)
+                                        .foregroundStyle(isConnected ? info.color : .secondary)
                                     Text(app.name)
                                         .font(.system(size: 11, weight: .medium))
                                         .lineLimit(1)
@@ -796,35 +799,88 @@ struct DeviceControlsView: View {
 
             if viewState.isAddingPinnedApp {
                 VStack(alignment: .leading, spacing: 6) {
+                    TextField("Search apps by name or package…", text: $viewState.appSearchQuery)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 11))
+
+                    if viewState.isLoadingPackages {
+                        HStack(spacing: 6) {
+                            ProgressView()
+                                .controlSize(.mini)
+                            Text("Loading installed apps…")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 4)
+                    } else if !viewState.installedPackages.isEmpty {
+                        let query = viewState.appSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                        let filteredPackages = viewState.installedPackages.filter { pkg in
+                            guard !query.isEmpty else { return true }
+                            let info = friendlyAppInfo(for: pkg)
+                            return info.name.lowercased().contains(query) || pkg.lowercased().contains(query)
+                        }
+
+                        if filteredPackages.isEmpty {
+                            Text("No matching apps found.")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.secondary)
+                                .padding(.vertical, 4)
+                        } else {
+                            ScrollView {
+                                LazyVStack(alignment: .leading, spacing: 3) {
+                                    ForEach(filteredPackages, id: \.self) { pkg in
+                                        let info = friendlyAppInfo(for: pkg)
+                                        Button {
+                                            viewState.appSearchQuery = ""
+                                            viewState.isAddingPinnedApp = false
+                                            Task { await appState.pinApp(name: info.name, packageName: pkg, deviceID: device.id) }
+                                        } label: {
+                                            HStack(spacing: 7) {
+                                                Image(systemName: info.icon)
+                                                    .font(.system(size: 11))
+                                                    .foregroundStyle(info.color)
+                                                    .frame(width: 20, height: 20)
+                                                    .background(
+                                                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                                            .fill(info.color.opacity(0.14))
+                                                    )
+                                                VStack(alignment: .leading, spacing: 1) {
+                                                    Text(info.name)
+                                                        .font(.system(size: 11, weight: .medium))
+                                                        .foregroundStyle(.primary)
+                                                        .lineLimit(1)
+                                                    Text(pkg)
+                                                        .font(.system(size: 9.5, design: .monospaced))
+                                                        .foregroundStyle(.secondary)
+                                                        .lineLimit(1)
+                                                        .truncationMode(.middle)
+                                                }
+                                                Spacer()
+                                            }
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 4)
+                                            .background(
+                                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                    .fill(Color.primary.opacity(0.03))
+                                            )
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                            .frame(maxHeight: 150)
+                        }
+                    }
+
+                    Divider()
+
                     TextField("App Name (e.g. YouTube)", text: $viewState.newAppName)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 11))
 
-                    HStack(spacing: 6) {
-                        TextField("Package (e.g. com.google.android.youtube)", text: $viewState.newAppPackage)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 11, design: .monospaced))
-
-                        if !viewState.installedPackages.isEmpty {
-                            Menu {
-                                ForEach(viewState.installedPackages, id: \.self) { pkg in
-                                    Button(pkg) {
-                                        viewState.newAppPackage = pkg
-                                        if viewState.newAppName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                            viewState.newAppName = pkg.split(separator: ".").last.map { String($0).capitalized } ?? pkg
-                                        }
-                                    }
-                                }
-                            } label: {
-                                Text("Pick")
-                                    .font(.system(size: 10.5))
-                            }
-                            .controlSize(.small)
-                        } else if viewState.isLoadingPackages {
-                            ProgressView()
-                                .controlSize(.mini)
-                        }
-                    }
+                    TextField("Package (e.g. com.google.android.youtube)", text: $viewState.newAppPackage)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 11, design: .monospaced))
 
                     HStack {
                         Spacer()
@@ -833,6 +889,7 @@ struct DeviceControlsView: View {
                             let pkg = viewState.newAppPackage
                             viewState.newAppName = ""
                             viewState.newAppPackage = ""
+                            viewState.appSearchQuery = ""
                             viewState.isAddingPinnedApp = false
                             Task { await appState.pinApp(name: name, packageName: pkg, deviceID: device.id) }
                         }
@@ -851,6 +908,62 @@ struct DeviceControlsView: View {
         }
         .padding(10)
         .modernCard()
+    }
+
+    private func friendlyAppInfo(for package: String) -> (name: String, icon: String, color: Color) {
+        let lower = package.lowercased()
+        let lastSegment = lower.split(separator: ".").last.map(String.init) ?? lower
+
+        if lower.contains("whatsapp") {
+            return ("WhatsApp", "message.fill", .green)
+        } else if lower.contains("youtube") {
+            return ("YouTube", "play.rectangle.fill", .red)
+        } else if lower.contains("instagram") {
+            return ("Instagram", "camera.filters", .pink)
+        } else if lower.contains("telegram") {
+            return ("Telegram", "paperplane.fill", .cyan)
+        } else if lower.contains("chrome") {
+            return ("Chrome", "globe", .blue)
+        } else if lower.contains("gmail") || lastSegment == "gm" {
+            return ("Gmail", "envelope.fill", .red)
+        } else if lower.contains("maps") {
+            return ("Maps", "map.fill", .green)
+        } else if lower.contains("camera") {
+            return ("Camera", "camera.fill", .gray)
+        } else if lower.contains("settings") {
+            return ("Settings", "gearshape.fill", .gray)
+        } else if lower.contains("dialer") || lastSegment == "phone" || lower.contains(".phone") {
+            return ("Phone", "phone.fill", .green)
+        } else if lower.contains("messaging") || lastSegment == "mms" || lower.contains(".mms") {
+            return ("Messages", "bubble.left.and.bubble.right.fill", .blue)
+        } else if lower.contains("spotify") {
+            return ("Spotify", "music.note", .green)
+        } else if lower.contains("slack") {
+            return ("Slack", "number.square.fill", .purple)
+        } else if lower.contains("discord") {
+            return ("Discord", "headphones", .indigo)
+        } else if lower.contains("twitter") || lastSegment == "x" {
+            return ("X", "at", .primary)
+        } else if lower.contains("photos") {
+            return ("Photos", "photo.fill", .orange)
+        } else if lower.contains("drive") {
+            return ("Drive", "externaldrive.fill", .yellow)
+        } else if lower.contains("calendar") {
+            return ("Calendar", "calendar", .blue)
+        } else if lower.contains("clock") {
+            return ("Clock", "clock.fill", .indigo)
+        } else if lower.contains("calculator") {
+            return ("Calculator", "plus.forwardslash.minus", .teal)
+        } else if lower.contains("vending") || lower.contains("play.store") || lastSegment == "play" {
+            return ("Play Store", "bag.fill", .mint)
+        }
+
+        let rawLast = package.split(separator: ".").last.map(String.init) ?? package
+        let formatted = rawLast
+            .replacingOccurrences(of: "_", with: " ")
+            .replacingOccurrences(of: "-", with: " ")
+            .capitalized
+        return (formatted.isEmpty ? package : formatted, "app.fill", .accentColor)
     }
 
     // MARK: - Tools: Clipboard & Capture
@@ -899,9 +1012,21 @@ struct DeviceControlsView: View {
 
     private var fileTransferCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("File Transfer & APK Install")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
+            HStack {
+                Text("File Transfer & APK Install")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button {
+                    openWindow(id: "tools-window")
+                } label: {
+                    Label("Pop Out", systemImage: "arrow.up.forward.app")
+                        .font(.system(size: 10.5, weight: .medium))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .help("Open in standalone window for drag & drop from Finder")
+            }
 
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
                 actionTile("Send File…", icon: "arrow.up.circle.fill") {
@@ -941,6 +1066,34 @@ struct DeviceControlsView: View {
             )
             .onDrop(of: [.fileURL], isTargeted: $viewState.isDropTargeted) { providers in
                 handleDrop(providers: providers)
+            }
+
+            if let progress = appState.fileTransferProgress {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(appState.fileTransferLabel ?? "Transferring...")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer()
+                        Text("\(Int((progress * 100).rounded()))%")
+                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(Capsule().fill(Color.accentColor.opacity(0.14)))
+                            .foregroundStyle(Color.accentColor)
+                    }
+                    ProgressView(value: progress)
+                        .progressViewStyle(.linear)
+                        .controlSize(.small)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Color.primary.opacity(0.04))
+                )
             }
 
             HStack(spacing: 6) {
