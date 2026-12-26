@@ -721,6 +721,7 @@ public struct ADBClient: ADBServicing, Sendable {
 
     public static func parseCallLog(from output: String, limit: Int = 20) -> [CallLogEntry] {
         var entries: [CallLogEntry] = []
+        var seen: Set<String> = []
         for line in output.split(whereSeparator: \.isNewline) {
             let fields = parseContentRow(String(line))
             guard let number = fields["number"], !number.isEmpty, number != "NULL" else { continue }
@@ -729,6 +730,10 @@ public struct ADBClient: ADBServicing, Sendable {
             let name = (rawName == nil || rawName == "NULL" || rawName?.isEmpty == true) ? nil : rawName
             let callType = fields["type"].flatMap(Int.init) ?? 1
             let dateMs = fields["date"].flatMap(Int64.init)
+            let normalized = CallRecommendationEngine.normalizePhone(number)
+            let keyNumber = normalized.isEmpty ? number : normalized
+            let dedupKey = "\(keyNumber)|\(callType)|\(dateMs.map { $0 / 5000 } ?? -1)"
+            guard seen.insert(dedupKey).inserted else { continue }
             entries.append(CallLogEntry(id: id, number: number, name: name, callType: callType, dateMs: dateMs))
             if entries.count >= limit { break }
         }

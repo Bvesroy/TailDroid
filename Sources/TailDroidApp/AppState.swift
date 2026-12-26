@@ -59,6 +59,8 @@ public final class AppState: ObservableObject {
 
     private let screenLockAuth = ScreenLockAuthService()
     private var micInjectorPID: Int32?
+    private var seenMissedCallIDs: Set<String> = []
+    private var didSeedMissedCalls: Bool = false
     private var cancellables: Set<AnyCancellable> = []
     nonisolated(unsafe) private var notificationPollingTask: Task<Void, Never>?
     nonisolated(unsafe) private var callPollingTask: Task<Void, Never>?
@@ -153,6 +155,7 @@ public final class AppState: ObservableObject {
         refreshAudioDevices()
         manager.startMonitoring()
         syncContinuityServices()
+        CallNotificationService.shared.requestAuthorizationIfNeeded()
         startIncomingCallPolling()
         contacts = ContactsImportService.loadSavedContacts()
         startGoogleContactsAutoSyncLoop()
@@ -380,6 +383,31 @@ public final class AppState: ObservableObject {
         }
     }
 
+    public func exportCallQueueReport() {
+        clearFeedback()
+        let csv = callScheduler.exportReportCSV()
+        let markdown = callScheduler.exportReportMarkdown()
+
+        let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("TailDroid/CallReports", isDirectory: true)
+            ?? FileManager.default.temporaryDirectory.appendingPathComponent("TailDroidCallReports", isDirectory: true)
+
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+            let csvURL = folder.appendingPathComponent("call_queue_\(stamp).csv")
+            let mdURL = folder.appendingPathComponent("call_queue_\(stamp).md")
+            try csv.write(to: csvURL, atomically: true, encoding: .utf8)
+            try markdown.write(to: mdURL, atomically: true, encoding: .utf8)
+
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(markdown, forType: .string)
+            statusMessage = "Exported call queue report to Documents/TailDroid/CallReports (Markdown copied)."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     public func endPhoneCall(for deviceID: UUID) async {
         clearFeedback()
         isPerformingAction = true
@@ -461,15 +489,38 @@ public final class AppState: ObservableObject {
     public func refreshCallDirectory(for deviceID: UUID) async {
         async let logs = try? connectionManager.fetchCallLog(deviceID: deviceID, limit: 15)
         async let people = try? connectionManager.fetchContacts(deviceID: deviceID, limit: 40)
-        if let fetchedLogs = await logs {
-            callLogEntries = fetchedLogs
-        }
+        let fetchedLogs = await logs
         let savedContacts = ContactsImportService.loadSavedContacts()
         if let fetchedContacts = await people {
             contacts = ContactsImportService.mergeContacts(existing: savedContacts, incoming: fetchedContacts)
         } else if contacts.isEmpty && !savedContacts.isEmpty {
             contacts = savedContacts
         }
+        if let fetchedLogs {
+            callLogEntries = fetchedLogs
+            if !didSeedMissedCalls {
+                for entry in fetchedLogs where entry.callType == 3 {
+                    seenMissedCallIDs.insert(entry.id)
+                }
+                didSeedMissedCalls = true
+            } else {
+                for entry in fetchedLogs where entry.callType == 3 {
+                    if seenMissedCallIDs.insert(entry.id).inserted {
+                        let displayName = resolvedDisplayName(for: entry)
+                        CallNotificationService.shared.postMissedCall(entry: entry, displayName: displayName)
+                    }
+                }
+            }
+        }
+    }
+
+    private func resolvedDisplayName(for entry: CallLogEntry) -> String? {
+        if let name = entry.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            return name
+        }
+        let normalized = CallRecommendationEngine.normalizePhone(entry.number)
+        guard !normalized.isEmpty else { return nil }
+        return contacts.first { CallRecommendationEngine.normalizePhone($0.number) == normalized }?.name
     }
 
     public func importContactsFromFilePanel() async {
@@ -721,12 +772,13 @@ public final class AppState: ObservableObject {
                     let previousState = self.incomingCallState
                     if state != previousState {
                         self.incomingCallState = state
-                        if case .ringing = state {
+                        if case .ringing(let number) = state {
                             switch previousState {
                             case .ringing:
                                 break
                             default:
                                 self.showDialer()
+                                CallNotificationService.shared.postIncomingCall(number: number)
                             }
                         }
                     }
@@ -791,6 +843,43 @@ public final class AppState: ObservableObject {
             isMacMicForwarding = false
             errorMessage = error.localizedDescription
         }
+    }
+
+    public func recoverAudioAndTunnel(for deviceID: UUID) async {
+        clearFeedback()
+        let wasMacMicForwarding = isMacMicForwarding
+        isPerformingAction = true
+        defer { isPerformingAction = false }
+
+        if wasMacMicForwarding {
+            await toggleMacMicForwarding(for: deviceID)
+            isPerformingAction = true
+            await toggleMacMicForwarding(for: deviceID)
+            isPerformingAction = true
+        } else {
+            try? await connectionManager.removeReversePort(deviceID: deviceID, remotePort: 28765)
+            try? await connectionManager.reversePort(deviceID: deviceID, remotePort: 28765, localPort: 28765)
+        }
+
+        refreshAudioDevices()
+
+        let activeTarget: String? = {
+            if case .connected(_, let target) = connectionManager.states[deviceID] {
+                return target
+            }
+            return nil
+        }()
+        let wasStreaming = (connectionManager.diagnostics[deviceID]?.scrcpyRunning ?? false)
+            || (activeTarget.flatMap { scrcpyManager.isRunning(for: $0) } != nil)
+
+        if wasStreaming {
+            if let activeTarget {
+                await scrcpyManager.stop(for: activeTarget)
+            }
+            try? await connectionManager.openScreen(deviceID: deviceID, recordURL: nil)
+        }
+
+        statusMessage = "Recovered audio & ADB tunnel."
     }
 
     private func locateMicHelperDEX() -> URL? {

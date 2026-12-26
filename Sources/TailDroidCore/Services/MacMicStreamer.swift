@@ -9,9 +9,13 @@ public final class MacMicStreamer: ObservableObject {
     @Published public private(set) var isStreaming: Bool = false
     @Published public private(set) var activePort: UInt16 = 28765
     @Published public private(set) var connectedClients: Int = 0
+    @Published public private(set) var inputLevel: Float = 0
     @Published public var isMuted: Bool = false {
         didSet {
             clientHub?.setMuted(isMuted)
+            if isMuted {
+                inputLevel = 0
+            }
         }
     }
 
@@ -102,7 +106,13 @@ public final class MacMicStreamer: ObservableObject {
         guard let processor = AudioTapProcessor(
             inputFormat: inputFormat,
             targetFormat: targetFormat,
-            hub: hub
+            hub: hub,
+            onLevelChange: { [weak self] level in
+                Task { @MainActor [weak self] in
+                    guard let self, self.isStreaming else { return }
+                    self.inputLevel = self.isMuted ? 0 : level
+                }
+            }
         ) else {
             listener.cancel()
             hub.cancelAll()
@@ -148,6 +158,7 @@ public final class MacMicStreamer: ObservableObject {
 
         isStreaming = false
         connectedClients = 0
+        inputLevel = 0
     }
 }
 
@@ -216,8 +227,14 @@ private final class AudioTapProcessor: @unchecked Sendable {
     private let targetFormat: AVAudioFormat
     private let ratio: Double
     private let hub: ClientBroadcastHub
+    private let onLevelChange: @Sendable (Float) -> Void
 
-    init?(inputFormat: AVAudioFormat, targetFormat: AVAudioFormat, hub: ClientBroadcastHub) {
+    init?(
+        inputFormat: AVAudioFormat,
+        targetFormat: AVAudioFormat,
+        hub: ClientBroadcastHub,
+        onLevelChange: @escaping @Sendable (Float) -> Void
+    ) {
         guard let converter = AVAudioConverter(from: inputFormat, to: targetFormat) else {
             return nil
         }
@@ -225,6 +242,7 @@ private final class AudioTapProcessor: @unchecked Sendable {
         self.targetFormat = targetFormat
         self.ratio = targetFormat.sampleRate / inputFormat.sampleRate
         self.hub = hub
+        self.onLevelChange = onLevelChange
     }
 
     func process(_ buffer: AVAudioPCMBuffer) {
@@ -255,8 +273,19 @@ private final class AudioTapProcessor: @unchecked Sendable {
             return
         }
 
-        let byteCount = Int(convertedBuffer.frameLength) * MemoryLayout<Int16>.size
-        let data = Data(bytes: channelData[0], count: byteCount)
+        let frameCount = Int(convertedBuffer.frameLength)
+        let samples = channelData[0]
+        var sumSquares: Double = 0
+        for index in 0..<frameCount {
+            let normalized = Double(samples[index]) / 32768.0
+            sumSquares += normalized * normalized
+        }
+        let rms = Float(sqrt(sumSquares / Double(frameCount)))
+        let level = min(1.0, max(0.0, rms * 4.0))
+        onLevelChange(level)
+
+        let byteCount = frameCount * MemoryLayout<Int16>.size
+        let data = Data(bytes: samples, count: byteCount)
         hub.broadcast(data)
     }
 }

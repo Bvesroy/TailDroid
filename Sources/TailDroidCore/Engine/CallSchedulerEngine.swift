@@ -7,9 +7,11 @@ public final class CallSchedulerEngine: ObservableObject {
     @Published public private(set) var queue: [ScheduledCallItem] = []
     @Published public private(set) var isRunning: Bool = false
     @Published public private(set) var currentCallID: UUID?
+    @Published public var autoRetryOnImmediateFailure: Bool = false
 
     private var runnerTask: Task<Void, Never>?
     private var skipRequested: Bool = false
+    private var retriedItemIDs: Set<UUID> = []
     private let pollIntervalNs: UInt64
     private let postHangupCooldownNs: UInt64
     private let dialGraceIterations: Int
@@ -68,6 +70,24 @@ public final class CallSchedulerEngine: ObservableObject {
         queue.removeAll { $0.id == id && $0.status != .inCall && $0.status != .dialing }
     }
 
+    public func moveUp(id: UUID) {
+        guard let idx = queue.firstIndex(where: { $0.id == id }),
+              queue[idx].status == .pending,
+              let targetIdx = queue[..<idx].lastIndex(where: { $0.status == .pending }) else {
+            return
+        }
+        queue.swapAt(idx, targetIdx)
+    }
+
+    public func moveDown(id: UUID) {
+        guard let idx = queue.firstIndex(where: { $0.id == id }),
+              queue[idx].status == .pending,
+              let targetIdx = queue[(idx + 1)...].firstIndex(where: { $0.status == .pending }) else {
+            return
+        }
+        queue.swapAt(idx, targetIdx)
+    }
+
     public func clearFinished() {
         queue.removeAll { item in
             switch item.status {
@@ -105,6 +125,7 @@ public final class CallSchedulerEngine: ObservableObject {
     ) {
         guard !isRunning else { return }
         isRunning = true
+        retriedItemIDs.removeAll()
 
         runnerTask = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -147,6 +168,12 @@ public final class CallSchedulerEngine: ObservableObject {
                     guard let number = self.queue.first(where: { $0.id == itemID })?.phoneNumber else { continue }
                     try await placeCall(deviceID, number, useMacAudio)
                 } catch {
+                    if self.autoRetryOnImmediateFailure && !self.retriedItemIDs.contains(itemID) {
+                        self.retriedItemIDs.insert(itemID)
+                        self.updateStatus(id: itemID, status: .pending)
+                        try? await Task.sleep(nanoseconds: 2_000_000_000)
+                        continue
+                    }
                     self.updateStatus(id: itemID, status: .failed(error.localizedDescription))
                     continue
                 }
@@ -176,12 +203,73 @@ public final class CallSchedulerEngine: ObservableObject {
                     break
                 }
 
+                if self.autoRetryOnImmediateFailure,
+                   !self.skipRequested,
+                   !sawOffhook,
+                   !self.retriedItemIDs.contains(itemID) {
+                    self.retriedItemIDs.insert(itemID)
+                    self.updateStatus(id: itemID, status: .pending)
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    continue
+                }
+
                 self.updateStatus(id: itemID, status: .completed)
                 if self.queue.contains(where: { $0.status == .pending }) {
                     try? await Task.sleep(nanoseconds: self.postHangupCooldownNs)
                 }
             }
         }
+    }
+
+    public func exportReportCSV() -> String {
+        let formatter = ISO8601DateFormatter()
+        var lines = ["Phone Number,Label,Status,Scheduled At"]
+        for item in queue {
+            let fields = [
+                csvEscape(item.phoneNumber),
+                csvEscape(item.label ?? ""),
+                csvEscape(statusDescription(item.status)),
+                csvEscape(item.scheduledAt.map { formatter.string(from: $0) } ?? "")
+            ]
+            lines.append(fields.joined(separator: ","))
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    public func exportReportMarkdown() -> String {
+        let formatter = ISO8601DateFormatter()
+        var lines = [
+            "| Phone Number | Label | Status | Scheduled At |",
+            "| --- | --- | --- | --- |"
+        ]
+        for item in queue {
+            let phone = markdownEscape(item.phoneNumber)
+            let label = markdownEscape(item.label ?? "-")
+            let status = markdownEscape(statusDescription(item.status))
+            let scheduled = markdownEscape(item.scheduledAt.map { formatter.string(from: $0) } ?? "-")
+            lines.append("| \(phone) | \(label) | \(status) | \(scheduled) |")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private func statusDescription(_ status: ScheduledCallStatus) -> String {
+        if case .failed(let reason) = status, !reason.isEmpty {
+            return "Failed: \(reason)"
+        }
+        return status.displayName
+    }
+
+    private func csvEscape(_ value: String) -> String {
+        if value.contains(",") || value.contains("\"") || value.contains("\n") || value.contains("\r") {
+            return "\"\(value.replacingOccurrences(of: "\"", with: "\"\""))\""
+        }
+        return value
+    }
+
+    private func markdownEscape(_ value: String) -> String {
+        value
+            .replacingOccurrences(of: "|", with: "\\|")
+            .replacingOccurrences(of: "\n", with: " ")
     }
 
     private func updateStatus(id: UUID, status: ScheduledCallStatus) {

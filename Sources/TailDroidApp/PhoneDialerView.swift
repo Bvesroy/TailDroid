@@ -168,6 +168,21 @@ struct PhoneDialerView: View {
             .buttonStyle(.plain)
             .help("Import or Sync Contacts (vCard, CSV, macOS, Google)")
 
+            if let device {
+                Button {
+                    Task { await appState.recoverAudioAndTunnel(for: device.id) }
+                } label: {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(6)
+                        .background(Circle().fill(Color.primary.opacity(0.06)))
+                        .overlay(Circle().stroke(Color.primary.opacity(0.08), lineWidth: 0.5))
+                }
+                .buttonStyle(.plain)
+                .help("Recover Audio & ADB Tunnel")
+            }
+
             Button {
                 appState.setDialerAlwaysOnTop(!appState.isDialerAlwaysOnTop)
             } label: {
@@ -679,6 +694,16 @@ struct PhoneDialerView: View {
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                     }
+                    Button {
+                        appState.exportCallQueueReport()
+                    } label: {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(scheduler.queue.isEmpty ? Color.secondary.opacity(0.4) : Color.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(scheduler.queue.isEmpty)
+                    .help("Export Call Queue Report")
                 }
 
                 if scheduler.queue.isEmpty {
@@ -730,14 +755,36 @@ struct PhoneDialerView: View {
                                     statusTag(item.status.displayName, color: colorForQueueStatus(item.status))
 
                                     if item.status == .pending {
-                                        Button {
-                                            scheduler.remove(id: item.id)
-                                        } label: {
-                                            Image(systemName: "xmark.circle.fill")
-                                                .font(.system(size: 12))
-                                                .foregroundStyle(.secondary.opacity(0.7))
+                                        HStack(spacing: 4) {
+                                            Button {
+                                                scheduler.moveUp(id: item.id)
+                                            } label: {
+                                                Image(systemName: "chevron.up")
+                                                    .font(.system(size: 10, weight: .semibold))
+                                                    .foregroundStyle(.secondary.opacity(0.8))
+                                            }
+                                            .buttonStyle(.plain)
+                                            .help("Move Up")
+
+                                            Button {
+                                                scheduler.moveDown(id: item.id)
+                                            } label: {
+                                                Image(systemName: "chevron.down")
+                                                    .font(.system(size: 10, weight: .semibold))
+                                                    .foregroundStyle(.secondary.opacity(0.8))
+                                            }
+                                            .buttonStyle(.plain)
+                                            .help("Move Down")
+
+                                            Button {
+                                                scheduler.remove(id: item.id)
+                                            } label: {
+                                                Image(systemName: "xmark.circle.fill")
+                                                    .font(.system(size: 12))
+                                                    .foregroundStyle(.secondary.opacity(0.7))
+                                            }
+                                            .buttonStyle(.plain)
                                         }
-                                        .buttonStyle(.plain)
                                     }
                                 }
                                 .padding(.horizontal, 8)
@@ -758,6 +805,17 @@ struct PhoneDialerView: View {
                     .toggleStyle(.switch)
                     .controlSize(.mini)
                     .font(.system(size: 11))
+
+                Toggle(
+                    "Auto-Retry",
+                    isOn: Binding(
+                        get: { scheduler.autoRetryOnImmediateFailure },
+                        set: { scheduler.autoRetryOnImmediateFailure = $0 }
+                    )
+                )
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .font(.system(size: 11))
 
                 Spacer()
 
@@ -835,6 +893,22 @@ struct PhoneDialerView: View {
                         statusTag("Muted", color: .red)
                     } else if appState.isMacMicForwarding {
                         statusTag("Mac Mic", color: .green)
+                    }
+
+                    if appState.isMacMicForwarding {
+                        let level = min(max(Double(appState.macMicStreamer.inputLevel), 0), 1)
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule()
+                                    .fill(Color.primary.opacity(0.12))
+                                Capsule()
+                                    .fill(call.isMuted ? Color.red.opacity(0.5) : Color.green)
+                                    .frame(width: max(3, geo.size.width * level))
+                            }
+                        }
+                        .frame(width: 36, height: 6)
+                        .animation(.linear(duration: 0.08), value: appState.macMicStreamer.inputLevel)
+                        .help("Mac Mic Input Level")
                     }
 
                     if isRecording {

@@ -67,4 +67,19 @@ struct PowerFeaturesTests {
         #expect(calls[3].arguments == ["-s", "10.147.15.231:5555", "uninstall", "com.example.test"])
         #expect(calls[4].arguments == ["-s", "10.147.15.231:5555", "logcat", "-d", "-t", "50"])
     }
+
+    @Test
+    func adbClientParseCallLogDeduplicatesDualSIMRows() {
+        let callLogOutput = """
+        Row: 0 _id=1782, number=+15551234567, name=Alice, type=1, date=1735200001000
+        Row: 1 _id=1783, number=5551234567, name=Alice, type=1, date=1735200002500
+        Row: 2 _id=1781, number=+15551234567, name=Alice, type=2, date=1735200001000
+        Row: 3 _id=1780, number=+15559876543, name=Bob, type=1, date=1735190000000
+        """
+        let logs = ADBClient.parseCallLog(from: callLogOutput, limit: 10)
+        #expect(logs.count == 3)
+        #expect(logs[0].id == "1782")
+        #expect(logs[1].id == "1781")
+        #expect(logs[2].id == "1780")
+    }
 }
