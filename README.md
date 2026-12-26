@@ -6,8 +6,8 @@
 
 [![macOS 14+](https://img.shields.io/badge/macOS-14.0%2B-000000?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/Bvesroy/TailDroid)
 [![Swift 6](https://img.shields.io/badge/Swift-6.0-F05138?style=for-the-badge&logo=swift&logoColor=white)](https://swift.org)
-[![Tests](https://img.shields.io/badge/Tests-45%20Passing-2EA44F?style=for-the-badge&logo=checkmarx&logoColor=white)](Tests/TailDroidCoreTests)
-[![Release v1.0.0](https://img.shields.io/badge/Release-v1.0.0%20DMG-0A84FF?style=for-the-badge&logo=github)](https://github.com/Bvesroy/TailDroid/releases/tag/v1.0.0)
+[![Tests](https://img.shields.io/badge/Tests-48%20Passing-2EA44F?style=for-the-badge&logo=checkmarx&logoColor=white)](Tests/TailDroidCoreTests)
+[![Release v1.1.0](https://img.shields.io/badge/Release-v1.1.0%20DMG-0A84FF?style=for-the-badge&logo=github)](https://github.com/Bvesroy/TailDroid/releases/tag/v1.1.0)
 
 *Pair once over USB. Control your phone anywhere on your tailnet — with Metal-accelerated `scrcpy`, CoreAudio headphone routing, rootless `AudioPolicy` Mac mic injection, and a floating Phone Dialer.*
 
@@ -78,7 +78,7 @@ flowchart LR
 ## 📦 Quick Install
 
 ### Option 1: Download the Signed `.dmg`
-Grab **`TailDroid-1.0.0.dmg`** from [GitHub Releases](https://github.com/Bvesroy/TailDroid/releases/tag/v1.0.0), drag **TailDroid.app** to `/Applications`, and install CLI dependencies:
+Grab **`TailDroid-1.1.0.dmg`** from [GitHub Releases](https://github.com/Bvesroy/TailDroid/releases/tag/v1.1.0), drag **TailDroid.app** to `/Applications`, and install CLI dependencies:
 
 ```bash
 brew install android-platform-tools scrcpy tailscale
@@ -103,7 +103,7 @@ To build only the `.app` bundle or `.dmg` installer:
 
 ## 🧪 Automated Tests
 
-45 Swift Testing unit & integration tests across 9 suites verify security boundaries, AES-GCM tamper detection, 9-step USB onboarding, transport upgrades, reboot detection, backoff limits, `scrcpy` fallback, and ADB call/mic commands:
+48 Swift Testing unit & integration tests across 10 suites verify security boundaries, AES-GCM tamper detection, 9-step USB onboarding, transport upgrades, reboot detection, backoff limits, `scrcpy` fallback, call/contacts/call-log parsing, virtual display/UHID/gamepad flags, and ADB call/mic commands:
 
 ```bash
 swift test --filter TailDroidCoreTests

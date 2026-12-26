@@ -1,5 +1,5 @@
 cask "taildroid" do
-  version "1.0.0"
+  version "1.1.0"
   sha256 :no_check
 
   url "https://github.com/Bvesroy/TailDroid/releases/download/v#{version}/TailDroid-#{version}.dmg"

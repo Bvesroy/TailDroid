@@ -6,7 +6,8 @@ PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 BUILD_DIR="${PROJECT_ROOT}/build"
 APP_BUNDLE="${BUILD_DIR}/TailDroid.app"
 STAGING_DIR="${BUILD_DIR}/dmg-staging"
-DMG_PATH="${BUILD_DIR}/TailDroid-1.0.0.dmg"
+VERSION="${VERSION:-1.1.0}"
+DMG_PATH="${BUILD_DIR}/TailDroid-${VERSION}.dmg"
 
 if [[ ! -f "${PROJECT_ROOT}/Resources/AppIcon.icns" ]] && command -v swift >/dev/null 2>&1; then
     echo "==> Generating AppIcon.icns..."
