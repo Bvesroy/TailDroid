@@ -70,4 +70,41 @@ struct CallSchedulerTests {
         #expect(!engine.isRunning)
         #expect(engine.queue.first?.status == .cancelled)
     }
+
+    @Test
+    func enqueueResolvedResolvesNamesAndAttachesLabelsForNumbers() {
+        let contacts = [
+            AndroidContact(id: "1", name: "Alice", number: "+15551000001"),
+            AndroidContact(id: "2", name: "Alice Cooper", number: "+15551000002"),
+            AndroidContact(id: "3", name: "Bob Builder", number: "+15551000003"),
+            AndroidContact(id: "4", name: "Charlie Chaplin", number: "(555) 100-0004"),
+            AndroidContact(id: "5", name: "Dana Scully", number: "+15551000005")
+        ]
+
+        let engine = CallSchedulerEngine()
+        let scheduled = Date().addingTimeInterval(60)
+        engine.enqueueResolved(
+            "alice, bob; chaplin\n555-100-0005, +15559990000\n  , unknownPerson",
+            contacts: contacts,
+            scheduledAt: scheduled
+        )
+
+        #expect(engine.queue.count == 5)
+
+        #expect(engine.queue[0].phoneNumber == "+15551000001")
+        #expect(engine.queue[0].label == "Alice")
+        #expect(engine.queue[0].scheduledAt == scheduled)
+
+        #expect(engine.queue[1].phoneNumber == "+15551000003")
+        #expect(engine.queue[1].label == "Bob Builder")
+
+        #expect(engine.queue[2].phoneNumber == "(555) 100-0004")
+        #expect(engine.queue[2].label == "Charlie Chaplin")
+
+        #expect(engine.queue[3].phoneNumber == "555-100-0005")
+        #expect(engine.queue[3].label == "Dana Scully")
+
+        #expect(engine.queue[4].phoneNumber == "+15559990000")
+        #expect(engine.queue[4].label == nil)
+    }
 }

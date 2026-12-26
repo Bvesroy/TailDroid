@@ -41,6 +41,29 @@ public final class CallSchedulerEngine: ObservableObject {
         }
     }
 
+    public func enqueueResolved(_ rawText: String, contacts: [AndroidContact], scheduledAt: Date? = nil) {
+        let separators = CharacterSet.newlines.union(CharacterSet(charactersIn: ",;"))
+        for rawPart in rawText.components(separatedBy: separators) {
+            let part = rawPart.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !part.isEmpty else { continue }
+
+            if part.rangeOfCharacter(from: .letters) != nil {
+                let match = contacts.first { $0.name.localizedCaseInsensitiveCompare(part) == .orderedSame }
+                    ?? contacts.first { $0.name.range(of: part, options: [.caseInsensitive, .anchored]) != nil }
+                    ?? contacts.first { $0.name.localizedCaseInsensitiveContains(part) }
+                if let match {
+                    enqueue(phoneNumber: match.number, label: match.name, scheduledAt: scheduledAt)
+                }
+            } else {
+                let normalized = CallRecommendationEngine.normalizePhone(part)
+                let matchedContact = normalized.isEmpty
+                    ? nil
+                    : contacts.first { CallRecommendationEngine.normalizePhone($0.number) == normalized }
+                enqueue(phoneNumber: part, label: matchedContact?.name, scheduledAt: scheduledAt)
+            }
+        }
+    }
+
     public func remove(id: UUID) {
         queue.removeAll { $0.id == id && $0.status != .inCall && $0.status != .dialing }
     }

@@ -28,6 +28,7 @@ private final class PhoneDialerViewState: ObservableObject {
     @Published var queueNumberInput: String = ""
     @Published var scheduleMode: ScheduleMode = .afterHangup
     @Published var scheduledDate: Date = Date().addingTimeInterval(60)
+    @Published var showContactPicker: Bool = false
 
     // Contacts Import & Google Sync
     @Published var showContactsImport: Bool = false
@@ -303,8 +304,67 @@ struct PhoneDialerView: View {
             .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.primary.opacity(0.06)))
             .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Color.primary.opacity(0.09), lineWidth: 0.5))
 
-            // Smart Contact / Pattern Recommendations
-            if !recommendations.isEmpty {
+            // Recent Calls or Smart Contact / Pattern Recommendations
+            if viewState.phoneNumber.isEmpty && !appState.callLogEntries.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Image(systemName: "clock.arrow.circlepath")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(Color.accentColor)
+                        Text("Recent Calls")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                    }
+
+                    ForEach(appState.callLogEntries.prefix(5)) { entry in
+                        let displayName = resolvedContactName(for: entry)
+                        let icon = callDirectionIcon(for: entry.callType)
+
+                        Button {
+                            viewState.phoneNumber = entry.number
+                        } label: {
+                            HStack(spacing: 8) {
+                                ZStack {
+                                    Circle()
+                                        .fill(icon.color.opacity(0.14))
+                                        .frame(width: 24, height: 24)
+                                    Image(systemName: icon.name)
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .foregroundStyle(icon.color)
+                                }
+
+                                VStack(alignment: .leading, spacing: 0.5) {
+                                    Text(displayName ?? entry.number)
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .lineLimit(1)
+                                    if displayName != nil {
+                                        Text(entry.number)
+                                            .font(.system(size: 10).monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+
+                                Spacer()
+
+                                if let relTime = relativeTimeString(for: entry.dateMs) {
+                                    Text(relTime)
+                                        .font(.system(size: 9.5, weight: .medium))
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4.5)
+                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.035)))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(8)
+                .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.primary.opacity(0.035)))
+                .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Color.primary.opacity(0.07), lineWidth: 0.5))
+            } else if !recommendations.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         Image(systemName: "sparkles")
@@ -408,6 +468,21 @@ struct PhoneDialerView: View {
                 Spacer()
 
                 Button {
+                    appState.callScheduler.enqueueResolved(viewState.phoneNumber, contacts: appState.contacts)
+                    appState.statusMessage = "Added to Auto-Dial queue."
+                    viewState.phoneNumber = ""
+                } label: {
+                    Image(systemName: "text.badge.plus")
+                        .font(.system(size: 14, weight: .medium))
+                        .frame(width: 34, height: 34)
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.07)))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.primary.opacity(0.09), lineWidth: 0.5))
+                }
+                .buttonStyle(.plain)
+                .help("Add to Auto-Dial Queue")
+                .disabled(viewState.phoneNumber.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                Button {
                     guard let device else { return }
                     startCall(device: device)
                 } label: {
@@ -458,16 +533,22 @@ struct PhoneDialerView: View {
                 }
 
                 HStack(spacing: 6) {
-                    TextField("Number(s) separated by comma", text: $viewState.queueNumberInput)
+                    TextField("Name or number(s) separated by comma", text: $viewState.queueNumberInput)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12).monospacedDigit())
                         .padding(.horizontal, 9)
                         .padding(.vertical, 6)
                         .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.06)))
+                        .onSubmit {
+                            guard !viewState.queueNumberInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                            let date: Date? = viewState.scheduleMode == .atTime ? viewState.scheduledDate : nil
+                            scheduler.enqueueResolved(viewState.queueNumberInput, contacts: appState.contacts, scheduledAt: date)
+                            viewState.queueNumberInput = ""
+                        }
 
                     Button {
                         let date: Date? = viewState.scheduleMode == .atTime ? viewState.scheduledDate : nil
-                        scheduler.enqueueBulk(viewState.queueNumberInput, scheduledAt: date)
+                        scheduler.enqueueResolved(viewState.queueNumberInput, contacts: appState.contacts, scheduledAt: date)
                         viewState.queueNumberInput = ""
                     } label: {
                         Image(systemName: "plus.circle.fill")
@@ -476,6 +557,53 @@ struct PhoneDialerView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(viewState.queueNumberInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                    Button {
+                        viewState.showContactPicker.toggle()
+                    } label: {
+                        Image(systemName: "person.crop.circle.badge.plus")
+                            .font(.system(size: 17))
+                            .foregroundStyle(viewState.showContactPicker ? Color.accentColor : Color.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Pick Contact")
+                }
+
+                let trimmedQueueQuery = viewState.queueNumberInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmedQueueQuery.isEmpty || viewState.showContactPicker {
+                    let matchingContacts = filteredQueueContacts(query: trimmedQueueQuery)
+                    if !matchingContacts.isEmpty {
+                        ScrollView {
+                            VStack(spacing: 3) {
+                                ForEach(matchingContacts) { contact in
+                                    Button {
+                                        let date: Date? = viewState.scheduleMode == .atTime ? viewState.scheduledDate : nil
+                                        scheduler.enqueue(phoneNumber: contact.number, label: contact.name, scheduledAt: date)
+                                        viewState.queueNumberInput = ""
+                                    } label: {
+                                        HStack(spacing: 8) {
+                                            Image(systemName: "person.circle.fill")
+                                                .font(.system(size: 13))
+                                                .foregroundStyle(Color.accentColor)
+                                            Text(contact.name)
+                                                .font(.system(size: 11, weight: .medium))
+                                                .lineLimit(1)
+                                            Spacer()
+                                            Text(contact.number)
+                                                .font(.system(size: 10).monospacedDigit())
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.04)))
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                        .frame(maxHeight: 145)
+                    }
                 }
 
                 if viewState.scheduleMode == .atTime {
@@ -899,6 +1027,51 @@ struct PhoneDialerView: View {
         f.timeStyle = .short
         return f
     }()
+
+    private static let relativeTimeFormatter: RelativeDateTimeFormatter = {
+        let f = RelativeDateTimeFormatter()
+        f.unitsStyle = .abbreviated
+        return f
+    }()
+
+    private func callDirectionIcon(for callType: Int) -> (name: String, color: Color) {
+        switch callType {
+        case 1: return ("phone.arrow.down.left", .blue)
+        case 2: return ("phone.arrow.up.right", .green)
+        case 3: return ("phone.down.fill", .red)
+        default: return ("phone.fill", .secondary)
+        }
+    }
+
+    private func resolvedContactName(for entry: CallLogEntry) -> String? {
+        if let name = entry.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            return name
+        }
+        let normalized = CallRecommendationEngine.normalizePhone(entry.number)
+        guard !normalized.isEmpty else { return nil }
+        return appState.contacts.first { CallRecommendationEngine.normalizePhone($0.number) == normalized }?.name
+    }
+
+    private func relativeTimeString(for dateMs: Int64?) -> String? {
+        guard let dateMs, dateMs > 0 else { return nil }
+        let date = Date(timeIntervalSince1970: TimeInterval(dateMs) / 1000.0)
+        return Self.relativeTimeFormatter.localizedString(for: date, relativeTo: Date())
+    }
+
+    private func filteredQueueContacts(query: String) -> [AndroidContact] {
+        if query.isEmpty {
+            return Array(appState.contacts.prefix(6))
+        }
+        let lowered = query.lowercased()
+        let digitsQuery = CallRecommendationEngine.digitsOnly(query)
+        return appState.contacts.filter { contact in
+            contact.name.lowercased().contains(lowered) ||
+            contact.number.lowercased().contains(lowered) ||
+            (!digitsQuery.isEmpty && CallRecommendationEngine.digitsOnly(contact.number).contains(digitsQuery))
+        }
+        .prefix(6)
+        .map { $0 }
+    }
 
     private func selectedOutputName(for device: PairedDevice) -> String {
         if let uid = device.preferences.preferredMacOutputUID,
