@@ -48,6 +48,52 @@
 
 ---
 
+## 🚧 Upcoming Features
+
+The following are **planned ideas, not implemented or promised for a specific release**. The roadmap is grouped by capability and will be refined as platform permissions, device compatibility, and implementation feasibility are validated.
+
+### 🪟 Android Workspace & App Windows
+- **Android App Bubbles / Floating Windows** — Launch Android apps in independently managed, movable, resizable, and pinnable windows on the Mac desktop.
+- **Multi-App Android Workspace** — Save and restore layouts containing multiple Android app windows, virtual displays, and task-specific presets.
+- **Universal URL Handoff** — Send the current Mac URL to Android and Android URLs to Mac, with a configurable global shortcut (proposed default: `⌘⇧L`).
+- **Activity Handoff** — Continue supported reading, video, document, and map activities on the other device using app links and available context.
+
+### ⚙️ Automation & Smart Control
+- **ADB Macro Recorder & Hotkey Replay** — Record supported taps, swipes, key events, text input, and app launches; replay them with configurable Mac hotkeys.
+- **TailDroid Flow** — A visual automation builder for triggers, conditions, actions, variables, delays, bounded loops, and error handling.
+- **Semantic UI Automation** — Prefer Android UI hierarchy and accessibility selectors over fragile screen coordinates; use visual/OCR matching only as a fallback.
+- **Context-Aware Automations** — Optional rules based on device state, network, battery, time, or selected events.
+- **Natural-Language Workflow Drafting** — Turn a plain-language request into a reviewable workflow that must be inspected and approved before activation.
+
+### 🔄 Cross-Device Continuity
+- **Universal Clipboard 2.0** — Rich clipboard sync for text, links, images, and supported files, with history and sensitive-content exclusions.
+- **Universal AirDrop** — Private local-network transfers with drag-and-drop, folders, progress, resumable transfers, and QR-based pairing.
+- **Interactive Notification Centre** — Search, filter, open, reply to, and dismiss supported Android notifications from macOS.
+- **Cross-Device Search** — Search permitted files, screenshots, clipboard entries, links, and selected notification content.
+- **Continuity Timeline** — An opt-in, locally stored and deletable history of selected cross-device activity.
+
+### 🎥 Phone as Mac Hardware
+- **Native macOS Virtual Webcam** — Expose the Android camera as a system-wide macOS camera source through a properly packaged and approved Camera Extension; distinct from the existing `scrcpy` camera preview.
+- **Multi-Camera Studio** — Switch between supported front/rear cameras and manage camera sources and quality controls.
+- **Wireless Microphone Bridge** — Route phone microphone audio to Mac with monitoring, gain controls, and optional noise processing.
+- **Sensor Bridge** — Make permissioned phone sensor data available to Mac workflows and dashboards.
+- **Universal Input Device** — Use the phone as a trackpad, keyboard, presentation remote, media controller, drawing surface, or game controller.
+- **Voice & Document Capture** — Capture voice notes and scan documents, with optional transcription, OCR, and searchable exports.
+
+### 🧰 Device Management, Network & Intelligence
+- **Remote Hotspot Controls** — Request hotspot/Wi-Fi tethering changes when the Android version and device permissions allow it, with a clear guided fallback when restricted.
+- **Device Health Dashboard** — Graph battery, charging, temperature, storage, memory, connection quality, and other metrics exposed by the device.
+- **Remote File Explorer & App Manager** — Browse user-accessible files and manage supported app actions without bypassing Android's storage or security boundaries.
+- **Device Presence & Recovery** — Opt-in last-seen status, ring-phone action, disconnect alerts, and user-controlled recovery information.
+- **Live Screen Intelligence** — Optional text detection, OCR search, translation, and extraction from explicitly selected screen captures.
+- **Smart Network Transport** — Measure USB, local Wi-Fi, and Tailscale path quality, then choose or migrate to the best available route.
+- **Diagnostics & Performance Lab** — Measure actual stream latency, FPS, dropped frames, ADB command time, transfer throughput, camera latency, reconnect reliability, and battery impact.
+- **Plugin & Integration API** — Permission-scoped extensions for tools such as Home Assistant, Obsidian, browser integrations, and local assistants.
+
+See the [detailed roadmap](docs/ROADMAP.md) for the broader plan and implementation guardrails.
+
+---
+
 ## 🗺️ Architecture & Audio Pipeline
 
 ```mermaid
@@ -122,7 +168,7 @@ swift test --filter TailDroidCoreTests
 | [Architecture](docs/ARCHITECTURE.md) | System topology, transport priority, `LaunchAgent` & process deduplication |
 | [Security](docs/SECURITY.md) | Tailscale/LAN IP enforcement, `CryptoKit` Keychain storage & identity checks |
 | [Reboot Limitations](docs/REBOOT_LIMITATIONS.md) | Why unrooted wireless ADB resets on Android reboot & how TailDroid recovers |
-| [Roadmap](docs/ROADMAP.md) | 4-phase feature roadmap (Phases 1–4 completed) |
+| [Roadmap](docs/ROADMAP.md) | Completed foundations and planned feature roadmap |
 | [Release Checklist](docs/RELEASE_CHECKLIST.md) | Pre-release test, `.icns`, `.app`, and `.dmg` verification steps |
 
 ---
@@ -136,4 +182,3 @@ TailDroid is built by **[Bhavesh (`Bvesroy`)](https://github.com/Bvesroy)** and 
 - **[Android Platform Tools (`adb`)](https://developer.android.com/tools/adb) & [Google R8/D8](https://r8.googlesource.com/r8)** — Device discovery, wireless debugging, `adb reverse` tunneling, and DEX compilation for `taildroid-mic.dex`.
 - **[`IndiTheo/VirtuMic`](https://github.com/IndiTheo/VirtuMic) & [`Otunchi523/VirtualSoundCard`](https://github.com/Otunchi523/VirtualSoundCard)** — Open-source references for rootless Android 13+ `AudioPolicy` / `RULE_MATCH_ATTRIBUTE_CAPTURE_PRESET` virtual microphone injection.
 - **Apple macOS Frameworks** — `SwiftUI`, `CryptoKit`, `Security` (Keychain), `CoreAudio`, `AVFoundation`, `Network` (`NWPathMonitor`), `LocalAuthentication`, `UserNotifications`, and `Carbon`.
-

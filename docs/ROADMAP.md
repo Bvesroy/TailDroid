@@ -1,6 +1,8 @@
 # TailDroid Enhancement Roadmap
 
-This document outlines the 4-phase roadmap for TailDroid beyond the core USB / Local Wi-Fi / Tailscale mirroring and background `LaunchAgent` foundation.
+This document tracks the completed foundation and the broader set of ideas being considered for TailDroid. The upcoming items are **planned concepts, not shipped capabilities or commitments to a particular release date**. Scope and ordering may change after implementation spikes, device testing, and compatibility checks.
+
+TailDroid's longer-term direction is to become **an open-source continuity layer between Android and macOS**: remote control, cross-device workflows, automation, and phone hardware integration over private connections.
 
 ---
 
@@ -16,7 +18,9 @@ This document outlines the 4-phase roadmap for TailDroid beyond the core USB / L
 
 ---
 
-## Phase 1: Quality-of-Life & Instant Hardware Control
+## Completed Foundations
+
+### Phase 1: Quality-of-Life & Instant Hardware Control
 **Status:** Completed
 
 - **Quick Android Hardware Actions**
@@ -25,29 +29,25 @@ This document outlines the 4-phase roadmap for TailDroid beyond the core USB / L
 - **Drag-and-Drop APK & File Install**
   - Drag `.apk` files onto the TailDroid menu bar popover or device card to install via `adb install -r` (`installAPK`).
   - Drag general files to push directly to `/sdcard/Download/`.
-- **Audio-Only & Camera Webcam Modes**
+- **Audio-Only & Camera Preview Modes**
   - `StreamMode` support in `DisplayPreferences`:
     - **Mirror** (`mirror`): Standard video + audio screen mirroring.
     - **Audio-Only** (`audioOnly`): Stream Android audio to macOS without opening a video window (`scrcpy --no-video`).
-    - **Camera Webcam** (`camera`): Stream the Android camera feed (`scrcpy --video-source=camera`) for use as a high-quality Mac webcam.
+    - **Camera** (`camera`): Preview the Android camera feed (`scrcpy --video-source=camera`).
 - **Global Keyboard Shortcut (`⌘⇧P`)**
   - System-wide macOS hotkey (`⌘⇧P`) to toggle or bring up the active Android device's `scrcpy` window.
 
----
-
-## Phase 2: Smart Tailscale & Network Intelligence
+### Phase 2: Smart Tailscale & Network Intelligence
 **Status:** Completed
 
 - **Direct P2P vs. DERP Relay Indicator**
   - Surface whether Tailscale traffic is flowing over a direct peer-to-peer WireGuard path or relayed via a DERP server, alongside live latency telemetry.
 - **Auto-Switch Transport**
-  - Automatically upgrade from Tailscale to Local Wi-Fi or USB (and vice versa) as network conditions change, without manual disconnect/reconnect.
+  - Automatically upgrade between Tailscale, Local Wi-Fi, and USB as network conditions change, without manual disconnect/reconnect.
 - **Battery & Thermal Guard**
   - Monitor device battery level and temperature over ADB and optionally warn or throttle bitrate/FPS when the device runs hot or low on battery.
 
----
-
-## Phase 3: Notifications & Continuity
+### Phase 3: Notifications & Continuity
 **Status:** Completed
 
 - **macOS Notification Mirroring**
@@ -57,9 +57,7 @@ This document outlines the 4-phase roadmap for TailDroid beyond the core USB / L
 - **Pinned App Launcher**
   - Pin favorite Android apps in the TailDroid menu bar to launch directly into a `scrcpy` virtual display or app window.
 
----
-
-## Phase 4: Security & Distribution Polish
+### Phase 4: Security & Distribution Polish
 **Status:** Completed
 
 - **Touch ID / Passcode Gate**
