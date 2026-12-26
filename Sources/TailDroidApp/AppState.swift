@@ -258,6 +258,9 @@ public final class AppState: ObservableObject {
     public func showDialer() {
         dialerTriggerNonce += 1
         DialerPanelController.shared.show(appState: self, alwaysOnTop: isDialerAlwaysOnTop)
+        if let device = selectedDevice, selectedState.isConnected {
+            Task { await refreshCallDirectory(for: device.id) }
+        }
     }
 
     public func setDialerAlwaysOnTop(_ enabled: Bool) {

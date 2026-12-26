@@ -664,7 +664,7 @@ public struct ADBClient: ADBServicing, Sendable {
             "-s", target, "shell", "content", "query",
             "--uri", "content://call_log/calls",
             "--projection", "_id:number:name:type:date",
-            "--sort", "date DESC"
+            "--sort", "'date DESC'"
         ])
         guard result.succeeded else { return [] }
         return Self.parseCallLog(from: result.stdout, limit: limit)
