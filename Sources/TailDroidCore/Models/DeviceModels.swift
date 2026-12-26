@@ -156,6 +156,56 @@ public enum StreamMode: String, Sendable, Codable, Equatable, Hashable, CaseIter
     }
 }
 
+/// Input injection mode used by `scrcpy`.
+public enum ScrcpyInputMode: String, Sendable, Codable, Equatable, Hashable, CaseIterable {
+    case sdk
+    case uhid
+
+    public var displayName: String {
+        switch self {
+        case .sdk: return "Standard (SDK)"
+        case .uhid: return "Hardware (UHID)"
+        }
+    }
+}
+
+/// Recent call record queried from Android `content://call_log/calls`.
+public struct CallLogEntry: Sendable, Codable, Equatable, Hashable, Identifiable {
+    public let id: String
+    public let number: String
+    public let name: String?
+    public let callType: Int
+    public let dateMs: Int64?
+
+    public init(id: String, number: String, name: String? = nil, callType: Int = 1, dateMs: Int64? = nil) {
+        self.id = id
+        self.number = number
+        self.name = name
+        self.callType = callType
+        self.dateMs = dateMs
+    }
+}
+
+/// Contact phone entry queried from `content://com.android.contacts/data/phones`.
+public struct AndroidContact: Sendable, Codable, Equatable, Hashable, Identifiable {
+    public let id: String
+    public let name: String
+    public let number: String
+
+    public init(id: String, name: String, number: String) {
+        self.id = id
+        self.name = name
+        self.number = number
+    }
+}
+
+/// Telephony call state reported by `dumpsys telephony.registry`.
+public enum IncomingCallState: Sendable, Equatable, Hashable {
+    case idle
+    case ringing(number: String?)
+    case offhook
+}
+
 /// Android audio capture source passed to `scrcpy --audio-source=...`.
 public enum ScrcpyAudioSource: String, Sendable, Codable, Equatable, Hashable, CaseIterable {
     case output = "output"
@@ -282,6 +332,9 @@ public struct DisplayPreferences: Sendable, Codable, Equatable, Hashable {
     public var videoCodec: VideoCodec
     public var lowLatencyMode: Bool
     public var alwaysOnTop: Bool
+    public var virtualDisplayEnabled: Bool
+    public var hidInputMode: ScrcpyInputMode
+    public var gamepadEnabled: Bool
     public var stayAwake: Bool
     public var turnScreenOff: Bool
     public var showTouches: Bool
@@ -308,6 +361,9 @@ public struct DisplayPreferences: Sendable, Codable, Equatable, Hashable {
         videoCodec: VideoCodec = .h265,
         lowLatencyMode: Bool = true,
         alwaysOnTop: Bool = false,
+        virtualDisplayEnabled: Bool = false,
+        hidInputMode: ScrcpyInputMode = .sdk,
+        gamepadEnabled: Bool = false,
         stayAwake: Bool = true,
         turnScreenOff: Bool = false,
         showTouches: Bool = false,
@@ -331,6 +387,9 @@ public struct DisplayPreferences: Sendable, Codable, Equatable, Hashable {
         self.videoCodec = videoCodec
         self.lowLatencyMode = lowLatencyMode
         self.alwaysOnTop = alwaysOnTop
+        self.virtualDisplayEnabled = virtualDisplayEnabled
+        self.hidInputMode = hidInputMode
+        self.gamepadEnabled = gamepadEnabled
         self.stayAwake = stayAwake
         self.turnScreenOff = turnScreenOff
         self.showTouches = showTouches
@@ -377,6 +436,7 @@ public struct DisplayPreferences: Sendable, Codable, Equatable, Hashable {
 
     private enum CodingKeys: String, CodingKey {
         case maxSize, maxFPS, videoBitRateMbps, videoCodec, lowLatencyMode, alwaysOnTop
+        case virtualDisplayEnabled, hidInputMode, gamepadEnabled
         case stayAwake, turnScreenOff, showTouches, clipboardSync
         case keyboardInput, mouseInput, audioEnabled, streamMode, notificationMirroring
         case audioSource, audioCodec, audioBitRateKbps, audioBufferMs, audioDup
@@ -391,6 +451,9 @@ public struct DisplayPreferences: Sendable, Codable, Equatable, Hashable {
         self.videoCodec = try c.decodeIfPresent(VideoCodec.self, forKey: .videoCodec) ?? .h265
         self.lowLatencyMode = try c.decodeIfPresent(Bool.self, forKey: .lowLatencyMode) ?? true
         self.alwaysOnTop = try c.decodeIfPresent(Bool.self, forKey: .alwaysOnTop) ?? false
+        self.virtualDisplayEnabled = try c.decodeIfPresent(Bool.self, forKey: .virtualDisplayEnabled) ?? false
+        self.hidInputMode = try c.decodeIfPresent(ScrcpyInputMode.self, forKey: .hidInputMode) ?? .sdk
+        self.gamepadEnabled = try c.decodeIfPresent(Bool.self, forKey: .gamepadEnabled) ?? false
         self.stayAwake = try c.decodeIfPresent(Bool.self, forKey: .stayAwake) ?? true
         self.turnScreenOff = try c.decodeIfPresent(Bool.self, forKey: .turnScreenOff) ?? false
         self.showTouches = try c.decodeIfPresent(Bool.self, forKey: .showTouches) ?? false

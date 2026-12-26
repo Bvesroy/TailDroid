@@ -636,6 +636,154 @@ public struct ADBClient: ADBServicing, Sendable {
         }
     }
 
+    public func answerCall(target: String) async throws {
+        let result = try await runADB([
+            "-s", target, "shell", "input", "keyevent", "5"
+        ])
+        if !result.succeeded {
+            throw mappedADBError(target: target, command: "input keyevent 5 (CALL)", result: result)
+        }
+    }
+
+    public func sendDTMF(target: String, digit: String) async throws {
+        let allowed = CharacterSet(charactersIn: "0123456789*#")
+        let clean = String(digit.unicodeScalars.filter { allowed.contains($0) })
+        guard clean.count == 1 else {
+            throw TailDroidError.invalidInput(field: "DTMF", reason: "Expected a single DTMF digit (0-9, *, #).")
+        }
+        let result = try await runADB([
+            "-s", target, "shell", "input", "text", clean
+        ])
+        if !result.succeeded {
+            throw mappedADBError(target: target, command: "input text \(clean)", result: result)
+        }
+    }
+
+    public func fetchCallLog(target: String, limit: Int = 20) async throws -> [CallLogEntry] {
+        let result = try await runADB([
+            "-s", target, "shell", "content", "query",
+            "--uri", "content://call_log/calls",
+            "--projection", "_id:number:name:type:date",
+            "--sort", "date DESC"
+        ])
+        guard result.succeeded else { return [] }
+        return Self.parseCallLog(from: result.stdout, limit: limit)
+    }
+
+    public func fetchContacts(target: String, limit: Int = 50) async throws -> [AndroidContact] {
+        let result = try await runADB([
+            "-s", target, "shell", "content", "query",
+            "--uri", "content://com.android.contacts/data/phones",
+            "--projection", "_id:display_name:data1"
+        ])
+        guard result.succeeded else { return [] }
+        return Self.parseContacts(from: result.stdout, limit: limit)
+    }
+
+    public func fetchCallState(target: String) async throws -> IncomingCallState {
+        let result = try await runADB([
+            "-s", target, "shell", "dumpsys", "telephony.registry"
+        ])
+        guard result.succeeded else { return .idle }
+        return Self.parseCallState(from: result.stdout)
+    }
+
+    public func uninstallPackage(target: String, packageName: String) async throws {
+        let trimmed = packageName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "_") }) else {
+            throw TailDroidError.invalidInput(field: "Package Name", reason: "Invalid Android package name.")
+        }
+        let result = try await runADB(["-s", target, "uninstall", trimmed])
+        if !result.succeeded {
+            throw mappedADBError(target: target, command: "uninstall \(trimmed)", result: result)
+        }
+    }
+
+    public func forceStopPackage(target: String, packageName: String) async throws {
+        let trimmed = packageName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "_") }) else {
+            throw TailDroidError.invalidInput(field: "Package Name", reason: "Invalid Android package name.")
+        }
+        let result = try await runADB(["-s", target, "shell", "am", "force-stop", trimmed])
+        if !result.succeeded {
+            throw mappedADBError(target: target, command: "am force-stop \(trimmed)", result: result)
+        }
+    }
+
+    public func fetchLogcat(target: String, lines: Int = 80) async throws -> String {
+        let bounded = max(10, min(lines, 500))
+        let result = try await runADB(["-s", target, "logcat", "-d", "-t", "\(bounded)"])
+        if !result.succeeded {
+            throw mappedADBError(target: target, command: "logcat -d -t \(bounded)", result: result)
+        }
+        return result.stdout
+    }
+
+    public static func parseCallLog(from output: String, limit: Int = 20) -> [CallLogEntry] {
+        var entries: [CallLogEntry] = []
+        for line in output.split(whereSeparator: \.isNewline) {
+            let fields = parseContentRow(String(line))
+            guard let number = fields["number"], !number.isEmpty, number != "NULL" else { continue }
+            let id = fields["_id"] ?? UUID().uuidString
+            let rawName = fields["name"]
+            let name = (rawName == nil || rawName == "NULL" || rawName?.isEmpty == true) ? nil : rawName
+            let callType = fields["type"].flatMap(Int.init) ?? 1
+            let dateMs = fields["date"].flatMap(Int64.init)
+            entries.append(CallLogEntry(id: id, number: number, name: name, callType: callType, dateMs: dateMs))
+            if entries.count >= limit { break }
+        }
+        return entries
+    }
+
+    public static func parseContacts(from output: String, limit: Int = 50) -> [AndroidContact] {
+        var contacts: [AndroidContact] = []
+        var seen: Set<String> = []
+        for line in output.split(whereSeparator: \.isNewline) {
+            let fields = parseContentRow(String(line))
+            guard let name = fields["display_name"], !name.isEmpty, name != "NULL",
+                  let number = fields["data1"], !number.isEmpty, number != "NULL"
+            else { continue }
+            let dedupKey = "\(name)|\(number)"
+            guard seen.insert(dedupKey).inserted else { continue }
+            let id = fields["_id"] ?? dedupKey
+            contacts.append(AndroidContact(id: id, name: name, number: number))
+            if contacts.count >= limit { break }
+        }
+        return contacts.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    public static func parseCallState(from output: String) -> IncomingCallState {
+        var callState = 0
+        var incomingNumber: String?
+        for rawLine in output.split(whereSeparator: \.isNewline) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("mCallState="),
+               let value = Int(line.replacingOccurrences(of: "mCallState=", with: "")) {
+                callState = value
+            } else if line.hasPrefix("mCallIncomingNumber=") {
+                let num = line.replacingOccurrences(of: "mCallIncomingNumber=", with: "").trimmingCharacters(in: .whitespaces)
+                if !num.isEmpty { incomingNumber = num }
+            }
+        }
+        switch callState {
+        case 1: return .ringing(number: incomingNumber)
+        case 2: return .offhook
+        default: return .idle
+        }
+    }
+
+    private static func parseContentRow(_ row: String) -> [String: String] {
+        var result: [String: String] = [:]
+        let body = row.replacingOccurrences(of: #"^Row:\s+\d+\s+"#, with: "", options: .regularExpression)
+        for token in body.components(separatedBy: ", ") {
+            let parts = token.split(separator: "=", maxSplits: 1).map(String.init)
+            if parts.count == 2 {
+                result[parts[0].trimmingCharacters(in: .whitespaces)] = parts[1].trimmingCharacters(in: .whitespaces)
+            }
+        }
+        return result
+    }
+
     public static func sanitizePhoneNumber(_ raw: String) -> String {
         let allowed = CharacterSet(charactersIn: "+0123456789*#")
         return String(raw.unicodeScalars.filter { allowed.contains($0) })

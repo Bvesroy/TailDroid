@@ -55,6 +55,14 @@ public protocol ADBServicing: Sendable {
     func stopMicInjector(pid: Int32)
     func placeCall(target: String, phoneNumber: String) async throws
     func endCall(target: String) async throws
+    func answerCall(target: String) async throws
+    func sendDTMF(target: String, digit: String) async throws
+    func fetchCallLog(target: String, limit: Int) async throws -> [CallLogEntry]
+    func fetchContacts(target: String, limit: Int) async throws -> [AndroidContact]
+    func fetchCallState(target: String) async throws -> IncomingCallState
+    func uninstallPackage(target: String, packageName: String) async throws
+    func forceStopPackage(target: String, packageName: String) async throws
+    func fetchLogcat(target: String, lines: Int) async throws -> String
 }
 
 public extension ADBServicing {
@@ -85,6 +93,22 @@ public extension ADBServicing {
     func placeCall(target: String, phoneNumber: String) async throws {}
 
     func endCall(target: String) async throws {}
+
+    func answerCall(target: String) async throws {}
+
+    func sendDTMF(target: String, digit: String) async throws {}
+
+    func fetchCallLog(target: String, limit: Int) async throws -> [CallLogEntry] { [] }
+
+    func fetchContacts(target: String, limit: Int) async throws -> [AndroidContact] { [] }
+
+    func fetchCallState(target: String) async throws -> IncomingCallState { .idle }
+
+    func uninstallPackage(target: String, packageName: String) async throws {}
+
+    func forceStopPackage(target: String, packageName: String) async throws {}
+
+    func fetchLogcat(target: String, lines: Int) async throws -> String { "" }
 }
 
 /// Interface to the local Tailscale daemon for peer discovery and reachability checks.

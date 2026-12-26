@@ -44,6 +44,10 @@ public final class AppState: ObservableObject {
     @Published public private(set) var macInputDevices: [MacAudioDevice] = []
     @Published public var isRecordingByDevice: [UUID: URL] = [:]
     @Published public var activeCall: ActiveCallSession?
+    @Published public var incomingCallState: IncomingCallState = .idle
+    @Published public var callLogEntries: [CallLogEntry] = []
+    @Published public var contacts: [AndroidContact] = []
+    @Published public var logcatText: String = ""
     @Published public var dialerTriggerNonce: Int = 0
     @Published public var statusMessage: String?
     @Published public var errorMessage: String?
@@ -53,6 +57,7 @@ public final class AppState: ObservableObject {
     private var micInjectorPID: Int32?
     private var cancellables: Set<AnyCancellable> = []
     nonisolated(unsafe) private var notificationPollingTask: Task<Void, Never>?
+    nonisolated(unsafe) private var callPollingTask: Task<Void, Never>?
     private static let globalHotkeyDefaultsKey = "com.taildroid.globalHotkeyEnabled"
     private static let autoClipboardDefaultsKey = "com.taildroid.autoClipboardSyncEnabled"
     private static let requireScreenAuthDefaultsKey = "com.taildroid.requireScreenAuth"
@@ -140,10 +145,12 @@ public final class AppState: ObservableObject {
         refreshAudioDevices()
         manager.startMonitoring()
         syncContinuityServices()
+        startIncomingCallPolling()
     }
 
     deinit {
         notificationPollingTask?.cancel()
+        callPollingTask?.cancel()
     }
 
     // MARK: - Derived State
@@ -355,10 +362,132 @@ public final class AppState: ObservableObject {
             }
             macMicStreamer.isMuted = false
             activeCall = nil
+            incomingCallState = .idle
             statusMessage = "Call ended."
         } catch {
             activeCall = nil
             errorMessage = error.localizedDescription
+        }
+    }
+
+    public func answerIncomingCall(for deviceID: UUID, useMacAudio: Bool) async {
+        clearFeedback()
+        do {
+            if useMacAudio {
+                if !isMacMicForwarding {
+                    await toggleMacMicForwarding(for: deviceID)
+                }
+                if let device = devices.first(where: { $0.id == deviceID }) {
+                    if let outUID = device.preferences.preferredMacOutputUID, !outUID.isEmpty {
+                        try? MacAudioRouter.setDefaultOutputDevice(uid: outUID)
+                    }
+                    var audioOnlyPrefs = device.preferences
+                    audioOnlyPrefs.streamMode = .audioOnly
+                    audioOnlyPrefs.audioEnabled = true
+                    audioOnlyPrefs.audioSource = .voiceCallDownlink
+                    await scrcpyManager.stopAll()
+                    await connectionManager.updatePreferences(deviceID: deviceID, preferences: audioOnlyPrefs)
+                    try? await connectionManager.openScreen(deviceID: deviceID, recordURL: nil)
+                }
+            }
+            try await connectionManager.answerCall(deviceID: deviceID)
+            let caller: String
+            if case let .ringing(num) = incomingCallState, let num, !num.isEmpty {
+                caller = num
+            } else {
+                caller = "Incoming Call"
+            }
+            incomingCallState = .offhook
+            activeCall = ActiveCallSession(
+                deviceID: deviceID,
+                primaryNumber: caller,
+                startedAt: Date(),
+                isVideoEnabled: false
+            )
+            statusMessage = useMacAudio ? "Answered call with Mac Audio." : "Answered call."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func rejectIncomingCall(for deviceID: UUID) async {
+        clearFeedback()
+        do {
+            try await connectionManager.endCall(deviceID: deviceID)
+            incomingCallState = .idle
+            statusMessage = "Rejected incoming call."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func sendDTMF(_ digit: String, for deviceID: UUID) async {
+        try? await connectionManager.sendDTMF(deviceID: deviceID, digit: digit)
+    }
+
+    public func refreshCallDirectory(for deviceID: UUID) async {
+        async let logs = try? connectionManager.fetchCallLog(deviceID: deviceID, limit: 15)
+        async let people = try? connectionManager.fetchContacts(deviceID: deviceID, limit: 40)
+        if let fetchedLogs = await logs {
+            callLogEntries = fetchedLogs
+        }
+        if let fetchedContacts = await people {
+            contacts = fetchedContacts
+        }
+    }
+
+    public func launchVirtualPinnedApp(_ app: PinnedApp, deviceID: UUID) async {
+        clearFeedback()
+        do {
+            _ = try await connectionManager.launchVirtualApp(deviceID: deviceID, packageName: app.packageName)
+            statusMessage = "Opened \(app.name) in Virtual Window."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func forceStopApp(packageName: String, deviceID: UUID) async {
+        clearFeedback()
+        do {
+            try await connectionManager.forceStopPackage(deviceID: deviceID, packageName: packageName)
+            statusMessage = "Force-stopped \(packageName)."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func uninstallApp(packageName: String, deviceID: UUID) async {
+        clearFeedback()
+        do {
+            try await connectionManager.uninstallPackage(deviceID: deviceID, packageName: packageName)
+            statusMessage = "Uninstalled \(packageName)."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func refreshLogcat(for deviceID: UUID) async {
+        do {
+            logcatText = try await connectionManager.fetchLogcat(deviceID: deviceID, lines: 60)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func startIncomingCallPolling() {
+        callPollingTask?.cancel()
+        callPollingTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 3_500_000_000)
+                guard let self, let device = self.selectedDevice, self.selectedState.isConnected else {
+                    continue
+                }
+                if let state = try? await self.connectionManager.fetchCallState(deviceID: device.id) {
+                    if state != self.incomingCallState {
+                        self.incomingCallState = state
+                    }
+                }
+            }
         }
     }
 

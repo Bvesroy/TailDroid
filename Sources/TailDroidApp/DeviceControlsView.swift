@@ -442,6 +442,9 @@ struct DeviceControlsView: View {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
                 featureChip("Low-Latency", icon: "hare.fill", keyPath: \.lowLatencyMode)
                 featureChip("Always on Top", icon: "pin.fill", keyPath: \.alwaysOnTop)
+                featureChip("Virtual Display", icon: "rectangle.on.rectangle", keyPath: \.virtualDisplayEnabled)
+                uhidInputChip
+                featureChip("Gamepad", icon: "gamecontroller.fill", keyPath: \.gamepadEnabled)
                 featureChip("Keyboard", icon: "keyboard.fill", keyPath: \.keyboardInput)
                 featureChip("Mouse", icon: "cursorarrow.click", keyPath: \.mouseInput)
                 featureChip("Stay Awake", icon: "sun.max.fill", keyPath: \.stayAwake)
@@ -478,6 +481,18 @@ struct DeviceControlsView: View {
             appState.setScreenAuthRequired(!enabled)
         } label: {
             chipLabel("Touch ID Lock", icon: "lock.shield.fill", enabled: enabled)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var uhidInputChip: some View {
+        let enabled = device.preferences.hidInputMode == .uhid
+        return Button {
+            var updated = device.preferences
+            updated.hidInputMode = enabled ? .sdk : .uhid
+            Task { await appState.updatePreferences(updated, for: device.id) }
+        } label: {
+            chipLabel("UHID Input", icon: "keyboard.badge.ellipsis", enabled: enabled)
         }
         .buttonStyle(.plain)
     }
@@ -732,6 +747,28 @@ struct DeviceControlsView: View {
                                 }
                             }
                             .buttonStyle(.plain)
+                            .disabled(!isConnected || appState.isPerformingAction)
+
+                            Button {
+                                Task { await appState.launchVirtualPinnedApp(app, deviceID: device.id) }
+                            } label: {
+                                Image(systemName: "macwindow.badge.plus")
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Open in Virtual Window")
+                            .disabled(!isConnected || appState.isPerformingAction)
+
+                            Button {
+                                Task { await appState.forceStopApp(packageName: app.packageName, deviceID: device.id) }
+                            } label: {
+                                Image(systemName: "stop.circle")
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(.orange)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Force Stop")
                             .disabled(!isConnected || appState.isPerformingAction)
 
                             Button {

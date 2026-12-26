@@ -110,6 +110,24 @@ public final class ScrcpyManager: ScrcpyManaging, @unchecked Sendable {
         }
     }
 
+    /// Launches a virtual desktop window (`--new-display --start-app=...`) for a specific Android app.
+    public func launchVirtualApp(
+        target: String,
+        packageName: String,
+        preferences: DisplayPreferences
+    ) throws -> Int32 {
+        var virtualPrefs = preferences
+        virtualPrefs.streamMode = .mirror
+        virtualPrefs.virtualDisplayEnabled = true
+        var args = Self.buildArguments(target: target, preferences: virtualPrefs, recordURL: nil)
+        args.append("--start-app=\(packageName)")
+        do {
+            return try processRunner.spawn(executable: scrcpyPath, arguments: args)
+        } catch {
+            throw TailDroidError.scrcpyLaunchFailed(reason: error.localizedDescription)
+        }
+    }
+
     /// Builds `scrcpy` CLI arguments from `DisplayPreferences` and optional recording URL.
     public static func buildArguments(
         target: String,
@@ -140,6 +158,16 @@ public final class ScrcpyManager: ScrcpyManaging, @unchecked Sendable {
             }
             if preferences.alwaysOnTop {
                 args.append("--always-on-top")
+            }
+            if preferences.virtualDisplayEnabled {
+                args.append("--new-display=1920x1080/240")
+            }
+            if preferences.hidInputMode == .uhid {
+                args.append("--keyboard=uhid")
+                args.append("--mouse=uhid")
+            }
+            if preferences.gamepadEnabled {
+                args.append("--gamepad=uhid")
             }
             if !preferences.audioEnabled {
                 args.append("--no-audio")

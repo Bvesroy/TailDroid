@@ -524,6 +524,56 @@ public final class ConnectionManager: ObservableObject {
         try await adb.endCall(target: target)
     }
 
+    public func answerCall(deviceID: UUID) async throws {
+        let target = try activeTarget(for: deviceID)
+        try await adb.answerCall(target: target)
+    }
+
+    public func sendDTMF(deviceID: UUID, digit: String) async throws {
+        let target = try activeTarget(for: deviceID)
+        try await adb.sendDTMF(target: target, digit: digit)
+    }
+
+    public func fetchCallLog(deviceID: UUID, limit: Int = 20) async throws -> [CallLogEntry] {
+        let target = try activeTarget(for: deviceID)
+        return try await adb.fetchCallLog(target: target, limit: limit)
+    }
+
+    public func fetchContacts(deviceID: UUID, limit: Int = 50) async throws -> [AndroidContact] {
+        let target = try activeTarget(for: deviceID)
+        return try await adb.fetchContacts(target: target, limit: limit)
+    }
+
+    public func fetchCallState(deviceID: UUID) async throws -> IncomingCallState {
+        let target = try activeTarget(for: deviceID)
+        return try await adb.fetchCallState(target: target)
+    }
+
+    public func uninstallPackage(deviceID: UUID, packageName: String) async throws {
+        let target = try activeTarget(for: deviceID)
+        try await adb.uninstallPackage(target: target, packageName: packageName)
+    }
+
+    public func forceStopPackage(deviceID: UUID, packageName: String) async throws {
+        let target = try activeTarget(for: deviceID)
+        try await adb.forceStopPackage(target: target, packageName: packageName)
+    }
+
+    public func fetchLogcat(deviceID: UUID, lines: Int = 80) async throws -> String {
+        let target = try activeTarget(for: deviceID)
+        return try await adb.fetchLogcat(target: target, lines: lines)
+    }
+
+    public func launchVirtualApp(deviceID: UUID, packageName: String) async throws -> Int32 {
+        let target = try activeTarget(for: deviceID)
+        let prefs = device(for: deviceID)?.preferences ?? .default
+        if let manager = scrcpy as? ScrcpyManager {
+            return try manager.launchVirtualApp(target: target, packageName: packageName, preferences: prefs)
+        }
+        try await adb.launchApp(target: target, packageName: packageName)
+        return 0
+    }
+
     // MARK: - Network Change Handling
 
     /// Resets backoff counters when network connectivity returns and triggers intelligent

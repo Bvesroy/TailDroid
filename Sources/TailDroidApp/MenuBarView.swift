@@ -43,6 +43,9 @@ struct MenuBarView: View {
                     deviceSwitcher
                 }
                 if let device = appState.selectedDevice {
+                    if case let .ringing(caller) = appState.incomingCallState {
+                        incomingCallBanner(caller: caller, deviceID: device.id)
+                    }
                     heroDeviceCard(device)
                     tabSelector
                     ScrollView(.vertical, showsIndicators: true) {
@@ -590,6 +593,37 @@ struct MenuBarView: View {
         default:
             return false
         }
+    }
+
+    private func incomingCallBanner(caller: String?, deviceID: UUID) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "phone.arrow.down.left.fill")
+                .foregroundStyle(.green)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Incoming Call")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.green)
+                Text(caller ?? "Unknown")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .lineLimit(1)
+            }
+            Spacer()
+            Button("Answer") {
+                Task { await appState.answerIncomingCall(for: deviceID, useMacAudio: true) }
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.green)
+            .controlSize(.mini)
+            Button("Reject") {
+                Task { await appState.rejectIncomingCall(for: deviceID) }
+            }
+            .buttonStyle(.bordered)
+            .tint(.red)
+            .controlSize(.mini)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.green.opacity(0.14)))
     }
 
     private func feedbackToast(text: String, isError: Bool) -> some View {

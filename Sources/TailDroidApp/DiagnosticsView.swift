@@ -62,6 +62,33 @@ struct DiagnosticsView: View {
             }
             .padding(10)
             .modernCard()
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("Live Logcat")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Fetch Tail") {
+                        Task { await appState.refreshLogcat(for: device.id) }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .disabled(!state.isConnected)
+                }
+                if !appState.logcatText.isEmpty {
+                    ScrollView {
+                        Text(appState.logcatText)
+                            .font(.system(size: 9.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                    }
+                    .frame(height: 90)
+                }
+            }
+            .padding(10)
+            .modernCard()
         }
     }
 

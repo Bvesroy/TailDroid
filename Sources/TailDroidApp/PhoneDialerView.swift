@@ -8,6 +8,7 @@ private final class PhoneDialerViewState: ObservableObject {
     @Published var showNotes: Bool = false
     @Published var showAddCall: Bool = false
     @Published var showInCallKeypad: Bool = false
+    @Published var showDirectory: Bool = false
     @Published var noteText: String = ""
     @Published var addCallNumber: String = ""
 }
@@ -24,7 +25,11 @@ struct PhoneDialerView: View {
     ]
 
     var body: some View {
-        Group {
+        VStack(spacing: 10) {
+            if case let .ringing(caller) = appState.incomingCallState, let device = appState.selectedDevice {
+                incomingCallBanner(caller: caller, deviceID: device.id)
+            }
+
             if let call = appState.activeCall {
                 activeCallView(call)
             } else {
@@ -33,6 +38,41 @@ struct PhoneDialerView: View {
         }
         .padding(18)
         .frame(width: 340)
+        .onAppear {
+            if let device = appState.selectedDevice, appState.selectedState.isConnected {
+                Task { await appState.refreshCallDirectory(for: device.id) }
+            }
+        }
+    }
+
+    private func incomingCallBanner(caller: String?, deviceID: UUID) -> some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "phone.arrow.down.left.fill")
+                    .foregroundStyle(.green)
+                Text("Incoming: \(caller ?? "Unknown")")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .lineLimit(1)
+                Spacer()
+            }
+            HStack(spacing: 8) {
+                Button("Answer (Mac Audio)") {
+                    Task { await appState.answerIncomingCall(for: deviceID, useMacAudio: true) }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.green)
+                .controlSize(.small)
+
+                Button("Reject") {
+                    Task { await appState.rejectIncomingCall(for: deviceID) }
+                }
+                .buttonStyle(.bordered)
+                .tint(.red)
+                .controlSize(.small)
+            }
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.green.opacity(0.14)))
     }
 
     // MARK: - Dialer Keypad
@@ -63,6 +103,22 @@ struct PhoneDialerView: View {
                 Spacer()
 
                 if let device {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.15)) {
+                            viewState.showDirectory.toggle()
+                        }
+                        if viewState.showDirectory {
+                            Task { await appState.refreshCallDirectory(for: device.id) }
+                        }
+                    } label: {
+                        Image(systemName: "person.2.fill")
+                            .font(.system(size: 11))
+                            .padding(6)
+                            .background(Circle().fill(Color.primary.opacity(viewState.showDirectory ? 0.16 : 0.06)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Contacts & Recent Calls")
+
                     HStack(spacing: 4) {
                         Image(systemName: "headphones")
                             .font(.system(size: 10))
@@ -75,6 +131,10 @@ struct PhoneDialerView: View {
                     .padding(.vertical, 4)
                     .background(Capsule().fill(Color.primary.opacity(0.06)))
                 }
+            }
+
+            if viewState.showDirectory {
+                directoryDrawer(device: device)
             }
 
             // Sleek Dial Bar
@@ -387,7 +447,7 @@ struct PhoneDialerView: View {
                         HStack(spacing: 6) {
                             ForEach(keypadRows[rowIdx], id: \.digit) { key in
                                 Button {
-                                    viewState.noteText.append(key.digit)
+                                    Task { await appState.sendDTMF(key.digit, for: call.deviceID) }
                                 } label: {
                                     Text(key.digit)
                                         .font(.system(size: 14, weight: .semibold, design: .rounded))
@@ -450,6 +510,70 @@ struct PhoneDialerView: View {
 
             feedbackArea
         }
+    }
+
+    private func directoryDrawer(device: PairedDevice?) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Recents & Contacts")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+
+            if appState.callLogEntries.isEmpty && appState.contacts.isEmpty {
+                Text("No call log or contacts returned (check phone permissions).")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(appState.callLogEntries.prefix(6)) { entry in
+                            Button {
+                                viewState.phoneNumber = entry.number
+                                viewState.showDirectory = false
+                            } label: {
+                                HStack {
+                                    Image(systemName: "clock.arrow.circlepath")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(.secondary)
+                                    Text(entry.name ?? entry.number)
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .lineLimit(1)
+                                    Spacer()
+                                    Text(entry.number)
+                                        .font(.system(size: 10.5).monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                }
+                                .padding(.vertical, 3)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        ForEach(appState.contacts.prefix(10)) { contact in
+                            Button {
+                                viewState.phoneNumber = contact.number
+                                viewState.showDirectory = false
+                            } label: {
+                                HStack {
+                                    Image(systemName: "person.crop.circle")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(.blue)
+                                    Text(contact.name)
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .lineLimit(1)
+                                    Spacer()
+                                    Text(contact.number)
+                                        .font(.system(size: 10.5).monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                }
+                                .padding(.vertical, 3)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .frame(maxHeight: 110)
+            }
+        }
+        .padding(9)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.05)))
     }
 
     private func selectedOutputName(for device: PairedDevice) -> String {
