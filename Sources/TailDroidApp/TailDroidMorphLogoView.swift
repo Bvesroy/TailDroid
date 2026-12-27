@@ -9,7 +9,7 @@ struct TailDroidMorphLogoView: View {
     var showBackground: Bool = true
     var interactivePause: Bool = false
 
-    @ObservedObject private var pauseState = MorphPauseState()
+    @StateObject private var pauseState = MorphPauseState()
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: pauseState.isPaused)) { context in
