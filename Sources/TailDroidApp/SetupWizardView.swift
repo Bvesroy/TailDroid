@@ -63,6 +63,12 @@ public struct SetupWizardView: View {
             footerSection
         }
         .frame(minWidth: 430, idealWidth: 440, minHeight: 410, idealHeight: 420)
+        .background(.regularMaterial)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Color.primary.opacity(0.12), lineWidth: 0.75)
+        )
         .onAppear {
             syncPortFieldsFromCoordinator()
             if activeStep == .detectUSB {
