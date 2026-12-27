@@ -80,7 +80,8 @@ public struct SetupWizardView: View {
 
     private var headerSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
+            HStack(alignment: .center, spacing: 10) {
+                TailDroidMorphLogoView(size: 32, cornerRadius: 9)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Pair Android Device")
                         .font(.title3.weight(.semibold))

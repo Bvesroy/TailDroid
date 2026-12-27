@@ -130,20 +130,7 @@ struct MenuBarView: View {
 
     private var headerBar: some View {
         HStack(spacing: 10) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [Color.accentColor, Color.teal],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .frame(width: 28, height: 28)
-                Image(systemName: "iphone.radiowaves.left.and.right")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white)
-            }
+            TailDroidMorphLogoView(size: 28, cornerRadius: 8)
 
             Text("TailDroid")
                 .font(.system(size: 14, weight: .semibold))
@@ -201,9 +188,7 @@ struct MenuBarView: View {
 
     private var emptyStateCard: some View {
         VStack(spacing: 10) {
-            Image(systemName: "iphone.gen3.radiowaves.left.and.right")
-                .font(.system(size: 30, weight: .light))
-                .foregroundStyle(.secondary)
+            TailDroidMorphLogoView(size: 56, cornerRadius: 14, interactivePause: true)
             Text("No Paired Android Devices")
                 .font(.system(size: 13, weight: .semibold))
             Text("Plug in your Android device once via USB to enable persistent wireless control over Tailscale.")

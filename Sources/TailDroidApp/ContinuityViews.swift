@@ -78,36 +78,39 @@ public struct ContinuityView: View {
     }
 
     private var tabBar: some View {
-        HStack(spacing: 4) {
-            ForEach(ContinuityTab.allCases) { tab in
-                let isSelected = activeTab == tab
-                Button {
-                    appState.continuitySelectedTab = tab.rawValue
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: tab.systemImage)
-                            .font(.system(size: 11, weight: .semibold))
-                        Text(tab.title)
-                            .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
-                            .lineLimit(1)
+        HStack(spacing: 8) {
+            TailDroidMorphLogoView(size: 30, cornerRadius: 8, interactivePause: true)
+            HStack(spacing: 4) {
+                ForEach(ContinuityTab.allCases) { tab in
+                    let isSelected = activeTab == tab
+                    Button {
+                        appState.continuitySelectedTab = tab.rawValue
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: tab.systemImage)
+                                .font(.system(size: 11, weight: .semibold))
+                            Text(tab.title)
+                                .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                        .padding(.horizontal, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(isSelected ? Color.accentColor : Color.clear)
+                        )
+                        .foregroundStyle(isSelected ? .white : .primary)
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 7)
-                    .padding(.horizontal, 8)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(isSelected ? Color.accentColor : Color.clear)
-                    )
-                    .foregroundStyle(isSelected ? .white : .primary)
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
+            .padding(3)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.primary.opacity(0.06))
+            )
         }
-        .padding(3)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.primary.opacity(0.06))
-        )
     }
 
     @ViewBuilder

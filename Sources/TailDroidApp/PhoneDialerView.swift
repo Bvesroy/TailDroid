@@ -154,20 +154,7 @@ struct PhoneDialerView: View {
 
     private func headerBar(device: PairedDevice?, isConnected: Bool) -> some View {
         HStack(spacing: 10) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [Color.green, Color.teal],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .frame(width: 30, height: 30)
-                Image(systemName: "phone.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white)
-            }
+            TailDroidMorphLogoView(size: 30, cornerRadius: 9)
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(device?.name ?? "No Device")
