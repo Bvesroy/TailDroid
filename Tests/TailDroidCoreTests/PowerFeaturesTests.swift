@@ -123,4 +123,29 @@ struct PowerFeaturesTests {
         """
         #expect(ADBClient.parseKeyguardLocked(from: unlockedOutput) == false)
     }
+
+    @Test
+    func adbClientParseServiceCallParcelRejectsErrorParcelsAndExtractsValidClipboard() {
+        let errorParcel = """
+        Result: Parcel(fffffffc 00000000 00000048 006f0041   '....H.Ao'
+          0x00000010: 006c006c 0063006f 00740061 006f0069   'llocatio'
+          0x00000020: 0020006e 0066006f 00730020 007a0069   'n of siz'
+          0x00000030: 00200065 00320037 00390030 00350030   'e 720905'
+          0x00000040: 00200037 00730069 00610020 006f0062   '7 is abo'
+          0x00000050: 00650076 00610020 006c006c 0077006f   've allow'
+          0x00000060: 00640065 006c0020 006d0069 00740069   'ed limit'
+          0x00000070: 00610074 00610020 0064006e 006f0072   'at andro'
+          0x00000080: 00640069 006f002e 002e0073 00610050   'id.os.Pa'
+          0x00000090: 00630072 006c0065 0065002e 0073006e   'rcel.ens'
+        )
+        """
+        #expect(ADBClient.parseServiceCallParcelString(errorParcel) == nil)
+
+        let validParcel = """
+        Result: Parcel(00000000 00000001 00000005 00480069   '......Hi'
+          0x00000010: 00210000                               '!..'
+        )
+        """
+        #expect(ADBClient.parseServiceCallParcelString(validParcel) == "Hi!")
+    }
 }

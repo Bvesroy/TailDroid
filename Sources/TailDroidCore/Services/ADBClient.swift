@@ -276,7 +276,12 @@ public struct ADBClient: ADBServicing, Sendable {
         if let result = try? await runADB(["-s", target, "shell", "cmd", "clipboard", "get"]),
            result.succeeded {
             let text = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty, !text.lowercased().contains("unknown command") {
+            let lower = text.lowercased()
+            if !text.isEmpty,
+               !lower.contains("unknown command"),
+               !lower.contains("exception"),
+               !lower.contains("ensurewithinmemorylimit"),
+               !lower.contains("above allowed limit") {
                 return text
             }
         }
@@ -923,9 +928,32 @@ public struct ADBClient: ADBServicing, Sendable {
     }
 
     /// Extracts quoted UTF-16 characters from Android `service call` Parcel dumps.
-    private static func parseServiceCallParcelString(_ output: String) -> String? {
+    /// Rejects non-zero Binder exception Parcels (e.g. `TransactionTooLarge` / `ensureWithinMemoryLimit`).
+    static func parseServiceCallParcelString(_ output: String) -> String? {
+        let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        // Check Binder Parcel status word: `Result: Parcel(00000000 ...` means EX_NONE (success).
+        if let parcelRange = trimmed.range(of: "Result: Parcel(") {
+            let afterPrefix = trimmed[parcelRange.upperBound...].trimmingCharacters(in: .whitespaces)
+            let firstWord = String(afterPrefix.prefix(while: { $0.isHexDigit }))
+            if !firstWord.isEmpty && firstWord != "00000000" {
+                return nil
+            }
+        }
+
+        let lower = trimmed.lowercased()
+        if lower.contains("ensurewithinmemorylimit")
+            || lower.contains("above allowed limit")
+            || lower.contains("securityexception")
+            || lower.contains("transactiontoolarge")
+            || lower.contains("parcel.java:")
+            || lower.contains("clipdata.java:") {
+            return nil
+        }
+
         var collected = ""
-        let lines = output.components(separatedBy: .newlines)
+        let lines = trimmed.components(separatedBy: .newlines)
         for line in lines {
             guard let firstQuote = line.firstIndex(of: "'"),
                   let lastQuote = line.lastIndex(of: "'"),
