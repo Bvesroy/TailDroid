@@ -301,19 +301,7 @@ public final class AppState: ObservableObject {
     }
 
     public var menuBarIconName: String {
-        let allStates = connectionManager.states.values
-        let hasWarning = allStates.contains { state in
-            switch state {
-            case .rebootDetected, .debuggingDisabled, .error:
-                return true
-            default:
-                return false
-            }
-        }
-        if hasWarning {
-            return "exclamationmark.triangle"
-        }
-        if allStates.contains(where: \.isConnected) {
+        if connectionManager.states.values.contains(where: \.isConnected) {
             return "iphone.radiowaves.left.and.right"
         }
         return "iphone"
