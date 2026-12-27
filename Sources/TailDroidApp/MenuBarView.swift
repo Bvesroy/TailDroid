@@ -32,6 +32,15 @@ struct MenuBarView: View {
             case .diagnostics: return "waveform.path.ecg"
             }
         }
+
+        var helpText: String {
+            switch self {
+            case .stream: return "Video resolution, bitrate, FPS, and display options."
+            case .audio: return "Audio forwarding, volume, and microphone routing."
+            case .tools: return "Continuity Hub, file transfer, clipboard, and ADB tools."
+            case .diagnostics: return "Connection health, Tailscale latency, and battery status."
+            }
+        }
     }
 
     var body: some View {
@@ -149,6 +158,10 @@ struct MenuBarView: View {
                         .font(.system(size: 10, weight: .bold))
                     Text("Pair")
                         .font(.system(size: 11, weight: .semibold))
+                    FeatureInfoBadge(
+                        text: "Pair a new Android device via USB for wireless Tailscale control.",
+                        size: 9
+                    )
                 }
                 .padding(.horizontal, 9)
                 .padding(.vertical, 5)
@@ -162,6 +175,7 @@ struct MenuBarView: View {
                 )
             }
             .buttonStyle(.plain)
+            .help("Pair a new Android device via USB for wireless Tailscale control.")
         }
     }
 
@@ -301,10 +315,17 @@ struct MenuBarView: View {
                     .labelsHidden()
                     .toggleStyle(.switch)
                     .controlSize(.mini)
-                    Text("Auto")
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(.secondary)
+                    HStack(spacing: 3) {
+                        Text("Auto")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        FeatureInfoBadge(
+                            text: "Automatically reconnect to this device when TailDroid launches or detects it.",
+                            size: 9
+                        )
+                    }
                 }
+                .help("Automatically reconnect to this device when TailDroid launches or detects it.")
             }
 
             HStack(spacing: 8) {
@@ -312,11 +333,19 @@ struct MenuBarView: View {
                     Button {
                         Task { await appState.openScreen(deviceID: device.id) }
                     } label: {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 5) {
                             Image(systemName: scrcpyRunning ? "play.display" : "macwindow")
                                 .font(.system(size: 11.5, weight: .semibold))
                             Text(scrcpyRunning ? "Screen Active" : "Open Phone Screen")
                                 .font(.system(size: 12, weight: .semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.9)
+                            FeatureInfoBadge(
+                                text: scrcpyRunning
+                                    ? "Phone screen mirror is active; click to focus or relaunch."
+                                    : "Mirror and control your phone screen over scrcpy.",
+                                size: 9
+                            )
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 7)
@@ -328,6 +357,11 @@ struct MenuBarView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(appState.isPerformingAction)
+                    .help(
+                        scrcpyRunning
+                            ? "Phone screen mirror is active; click to focus or relaunch."
+                            : "Mirror and control your phone screen over scrcpy."
+                    )
 
                     Button {
                         appState.showDialer()
@@ -337,6 +371,10 @@ struct MenuBarView: View {
                                 .font(.system(size: 11))
                             Text("Dial")
                                 .font(.system(size: 12, weight: .medium))
+                            FeatureInfoBadge(
+                                text: "Open Phone Dialer (⌘⇧C) to place calls from your Mac.",
+                                size: 9
+                            )
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 7)
@@ -347,18 +385,23 @@ struct MenuBarView: View {
                         .foregroundStyle(.green)
                     }
                     .buttonStyle(.plain)
-                    .help("Open Phone Dialer (⌘⇧C)")
+                    .help("Open Phone Dialer (⌘⇧C) to place calls from your Mac.")
 
                     Button {
                         Task { await appState.disconnect(deviceID: device.id) }
                     } label: {
-                        HStack(spacing: 5) {
+                        HStack(spacing: 4) {
                             Image(systemName: "bolt.slash.fill")
                                 .font(.system(size: 11))
                             Text("Disconnect")
                                 .font(.system(size: 12, weight: .medium))
+                                .lineLimit(1)
+                            FeatureInfoBadge(
+                                text: "Close the active ADB and scrcpy session for this device.",
+                                size: 9
+                            )
                         }
-                        .padding(.horizontal, 12)
+                        .padding(.horizontal, 10)
                         .padding(.vertical, 7)
                         .background(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -370,6 +413,7 @@ struct MenuBarView: View {
                         )
                     }
                     .buttonStyle(.plain)
+                    .help("Close the active ADB and scrcpy session for this device.")
                 } else {
                     Button {
                         Task { await appState.connect(deviceID: device.id, launchScrcpy: false) }
@@ -379,6 +423,10 @@ struct MenuBarView: View {
                                 .font(.system(size: 11.5))
                             Text("Connect")
                                 .font(.system(size: 12, weight: .semibold))
+                            FeatureInfoBadge(
+                                text: "Establish an ADB connection over USB, Wi-Fi, or Tailscale.",
+                                size: 9
+                            )
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 7)
@@ -389,6 +437,7 @@ struct MenuBarView: View {
                         .foregroundStyle(.white)
                     }
                     .buttonStyle(.plain)
+                    .help("Establish an ADB connection over USB, Wi-Fi, or Tailscale.")
                 }
             }
 
@@ -458,11 +507,13 @@ struct MenuBarView: View {
                         viewState.selectedTab = tab
                     }
                 } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 4) {
                         Image(systemName: tab.icon)
                             .font(.system(size: 10.5, weight: .medium))
                         Text(tab.rawValue)
                             .font(.system(size: 11.5, weight: active ? .semibold : .medium))
+                            .lineLimit(1)
+                        FeatureInfoBadge(text: tab.helpText, size: 9)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
@@ -474,6 +525,7 @@ struct MenuBarView: View {
                     .foregroundStyle(active ? .primary : .secondary)
                 }
                 .buttonStyle(.plain)
+                .help(tab.helpText)
             }
         }
         .padding(3)
@@ -513,11 +565,18 @@ struct MenuBarView: View {
                         openWindow(id: "tools-window")
                         NSApp.activate(ignoringOtherApps: true)
                     } label: {
-                        Label("Pop Out Tools", systemImage: "arrow.up.forward.app")
-                            .font(.system(size: 11, weight: .medium))
+                        HStack(spacing: 4) {
+                            Label("Pop Out Tools", systemImage: "arrow.up.forward.app")
+                                .font(.system(size: 11, weight: .medium))
+                            FeatureInfoBadge(
+                                text: "Open Tools in a separate floating window.",
+                                size: 9
+                            )
+                        }
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+                    .help("Open Tools in a separate floating window.")
                 }
 
                 continuityHubCard
@@ -550,12 +609,18 @@ struct MenuBarView: View {
                     openWindow(id: "continuity-window")
                     NSApp.activate(ignoringOtherApps: true)
                 } label: {
-                    Image(systemName: "arrow.up.forward.app")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(.secondary)
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.up.forward.app")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        FeatureInfoBadge(
+                            text: "Open Continuity Hub in a dedicated window.",
+                            size: 9
+                        )
+                    }
                 }
                 .buttonStyle(.plain)
-                .help("Open Continuity Hub")
+                .help("Open Continuity Hub in a dedicated window.")
             }
 
             LazyVGrid(
@@ -565,19 +630,39 @@ struct MenuBarView: View {
                 alignment: .leading,
                 spacing: 6
             ) {
-                continuityQuickPill(title: "App Bubbles", icon: "macwindow.on.rectangle") {
+                continuityQuickPill(
+                    title: "App Bubbles",
+                    icon: "macwindow.on.rectangle",
+                    helpText: "Launch individual Android apps in floating Mac windows."
+                ) {
                     appState.continuitySelectedTab = "bubbles"
                 }
-                continuityQuickPill(title: "Macros ⌘⇧M", icon: "bolt.horizontal.fill") {
+                continuityQuickPill(
+                    title: "Macros ⌘⇧M",
+                    icon: "bolt.horizontal.fill",
+                    helpText: "Run or trigger saved ADB automation macros (⌘⇧M)."
+                ) {
                     appState.continuitySelectedTab = "macros"
                 }
-                continuityQuickPill(title: "Handoff ⌘⇧L", icon: "arrow.left.arrow.right") {
+                continuityQuickPill(
+                    title: "Handoff ⌘⇧L",
+                    icon: "arrow.left.arrow.right",
+                    helpText: "Send links, text, or clipboard items between Mac and phone (⌘⇧L)."
+                ) {
                     appState.continuitySelectedTab = "handoff"
                 }
-                continuityQuickPill(title: "Hotspot", icon: "personalhotspot") {
+                continuityQuickPill(
+                    title: "Hotspot",
+                    icon: "personalhotspot",
+                    helpText: "Toggle or manage your phone's portable Wi-Fi hotspot."
+                ) {
                     appState.continuitySelectedTab = "hotspot"
                 }
-                continuityQuickPill(title: "Webcam", icon: "web.camera") {
+                continuityQuickPill(
+                    title: "Webcam",
+                    icon: "web.camera",
+                    helpText: "Use your Android phone's camera as a Mac webcam."
+                ) {
                     appState.continuitySelectedTab = "webcam"
                 }
             }
@@ -589,6 +674,7 @@ struct MenuBarView: View {
     private func continuityQuickPill(
         title: String,
         icon: String,
+        helpText: String,
         selectTab: @escaping () -> Void
     ) -> some View {
         Button {
@@ -603,6 +689,8 @@ struct MenuBarView: View {
                 Text(title)
                     .font(.system(size: 10.5, weight: .medium))
                     .lineLimit(1)
+                Spacer(minLength: 2)
+                FeatureInfoBadge(text: helpText, size: 9)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 8)
@@ -617,6 +705,7 @@ struct MenuBarView: View {
             )
         }
         .buttonStyle(.plain)
+        .help(helpText)
     }
 
     // MARK: - Helpers
@@ -818,12 +907,21 @@ struct MenuBarView: View {
     private var footerBar: some View {
         HStack {
             if let device = appState.selectedDevice {
-                Button("Revoke Pairing", role: .destructive) {
+                Button(role: .destructive) {
                     viewState.isRevokeConfirmationPresented = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("Revoke Pairing")
+                        FeatureInfoBadge(
+                            text: "Disconnect and remove this device's saved pairing from TailDroid.",
+                            size: 9
+                        )
+                    }
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
+                .help("Disconnect and remove this device's saved pairing from TailDroid.")
                 .confirmationDialog(
                     "Revoke pairing for \(device.name)?",
                     isPresented: $viewState.isRevokeConfirmationPresented,
@@ -840,12 +938,21 @@ struct MenuBarView: View {
 
             Spacer()
 
-            Button("Quit TailDroid") {
+            Button {
                 NSApplication.shared.terminate(nil)
+            } label: {
+                HStack(spacing: 4) {
+                    Text("Quit TailDroid")
+                    FeatureInfoBadge(
+                        text: "Quit TailDroid and close its menu bar icon.",
+                        size: 9
+                    )
+                }
             }
             .buttonStyle(.plain)
             .font(.system(size: 11))
             .foregroundStyle(.secondary)
+            .help("Quit TailDroid and close its menu bar icon.")
         }
         .padding(.horizontal, 2)
     }

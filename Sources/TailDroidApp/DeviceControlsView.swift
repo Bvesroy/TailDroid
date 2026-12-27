@@ -94,6 +94,11 @@ struct DeviceControlsView: View {
                         .foregroundStyle(selected ? .white : .primary)
                     }
                     .buttonStyle(.plain)
+                    .help(streamModeHelp(streamMode))
+                    .overlay(alignment: .topTrailing) {
+                        FeatureInfoBadge(text: streamModeHelp(streamMode), size: 8.5)
+                            .padding(3)
+                    }
                 }
             }
             .padding(2)
@@ -104,6 +109,14 @@ struct DeviceControlsView: View {
         }
         .padding(10)
         .modernCard()
+    }
+
+    private func streamModeHelp(_ streamMode: StreamMode) -> String {
+        switch streamMode {
+        case .mirror: return "Mirror phone screen, audio, and input to your Mac."
+        case .audioOnly: return "Stream Android audio only without mirroring the screen."
+        case .camera: return "Stream your Android camera feed as a video source."
+        }
     }
 
     private func streamModeIcon(_ streamMode: StreamMode) -> String {
@@ -144,6 +157,7 @@ struct DeviceControlsView: View {
                                     .font(.system(size: 11))
                                     .foregroundStyle(Color.accentColor)
                             }
+                            FeatureInfoBadge(text: presetHelp(profile), size: 9)
                         }
                         .padding(.horizontal, 9)
                         .padding(.vertical, 6)
@@ -157,6 +171,7 @@ struct DeviceControlsView: View {
                         )
                     }
                     .buttonStyle(.plain)
+                    .help(presetHelp(profile))
                 }
             }
         }
@@ -169,9 +184,12 @@ struct DeviceControlsView: View {
     private var tuningCard: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack {
-                Text("Frame Rate")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 4) {
+                    Text("Frame Rate")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    FeatureInfoBadge(text: "Cap maximum video frame rate sent from Android.", size: 9)
+                }
                 Spacer()
                 HStack(spacing: 3) {
                     ForEach(fpsOptions, id: \.self) { fps in
@@ -192,6 +210,7 @@ struct DeviceControlsView: View {
                                 .foregroundStyle(selected ? .white : .primary)
                         }
                         .buttonStyle(.plain)
+                        .help("Set maximum frame rate to \(fps) fps.")
                     }
                 }
                 .padding(2)
@@ -202,9 +221,12 @@ struct DeviceControlsView: View {
             }
 
             HStack(spacing: 8) {
-                Text("Resolution & Codec")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 4) {
+                    Text("Resolution & Codec")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    FeatureInfoBadge(text: "Set max video dimension and compression codec.", size: 9)
+                }
                 Spacer()
                 Picker("Resolution", selection: preferenceBinding(\.maxSize)) {
                     ForEach(resolutionOptions, id: \.label) { option in
@@ -215,6 +237,7 @@ struct DeviceControlsView: View {
                 .labelsHidden()
                 .controlSize(.small)
                 .frame(width: 96)
+                .help("Choose maximum video resolution.")
 
                 Picker("Codec", selection: preferenceBinding(\.videoCodec)) {
                     ForEach(VideoCodec.allCases, id: \.self) { codec in
@@ -225,13 +248,17 @@ struct DeviceControlsView: View {
                 .labelsHidden()
                 .controlSize(.small)
                 .frame(width: 112)
+                .help("Choose video compression codec.")
             }
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
-                    Text("Bitrate")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.secondary)
+                    HStack(spacing: 4) {
+                        Text("Bitrate")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        FeatureInfoBadge(text: "Adjust video stream bandwidth from 2 to 24 Mbps.", size: 9)
+                    }
                     Spacer()
                     Text("\(device.preferences.videoBitRateMbps) Mbps")
                         .font(.system(size: 11, weight: .semibold).monospacedDigit())
@@ -253,6 +280,7 @@ struct DeviceControlsView: View {
                     in: 2...24
                 )
                 .controlSize(.small)
+                .help("Adjust video stream bitrate (2–24 Mbps).")
             }
         }
         .padding(10)
@@ -268,21 +296,27 @@ struct DeviceControlsView: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button {
-                    appState.refreshAudioDevices()
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(.secondary)
+                HStack(spacing: 4) {
+                    Button {
+                        appState.refreshAudioDevices()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Refresh Mac audio devices")
+                    FeatureInfoBadge(text: "Rescan connected Mac audio inputs and outputs.", size: 9)
                 }
-                .buttonStyle(.plain)
-                .help("Refresh Mac audio devices")
             }
 
             HStack(spacing: 8) {
-                Text("Mac Headphones / Output")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 4) {
+                    Text("Mac Headphones / Output")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    FeatureInfoBadge(text: "Select which Mac output device plays Android audio.", size: 9)
+                }
                 Spacer()
                 Picker("Mac Headphones / Output", selection: preferenceBinding(\.preferredMacOutputUID)) {
                     Text("System Default").tag(String?.none)
@@ -295,12 +329,16 @@ struct DeviceControlsView: View {
                 .labelsHidden()
                 .controlSize(.small)
                 .frame(width: 155)
+                .help("Select which Mac output device plays Android audio.")
             }
 
             HStack(spacing: 8) {
-                Text("Mac Mic Input")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 4) {
+                    Text("Mac Mic Input")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    FeatureInfoBadge(text: "Select which Mac microphone forwards audio to your phone.", size: 9)
+                }
                 Spacer()
                 Picker("Mac Mic Input", selection: preferenceBinding(\.preferredMacInputUID)) {
                     Text("System Default").tag(String?.none)
@@ -313,6 +351,7 @@ struct DeviceControlsView: View {
                 .labelsHidden()
                 .controlSize(.small)
                 .frame(width: 155)
+                .help("Select which Mac microphone forwards audio to your phone.")
             }
 
             Button {
@@ -331,6 +370,7 @@ struct DeviceControlsView: View {
                             .font(.system(size: 10, weight: .semibold).monospacedDigit())
                             .foregroundStyle(.green)
                     }
+                    FeatureInfoBadge(text: "Stream your Mac microphone to Android apps over TCP.", size: 9.5)
                 }
                 .padding(.horizontal, 9)
                 .padding(.vertical, 6)
@@ -344,12 +384,16 @@ struct DeviceControlsView: View {
                 )
             }
             .buttonStyle(.plain)
+            .help("Stream your Mac microphone to Android apps over TCP.")
             .disabled(!isConnected || appState.isPerformingAction)
 
             HStack(spacing: 8) {
-                Text("Android Audio Source")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 4) {
+                    Text("Android Audio Source")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    FeatureInfoBadge(text: "Choose whether to capture app playback or phone mic.", size: 9)
+                }
                 Spacer()
                 Picker("Android Audio Source", selection: preferenceBinding(\.audioSource)) {
                     ForEach(ScrcpyAudioSource.allCases, id: \.self) { source in
@@ -360,19 +404,27 @@ struct DeviceControlsView: View {
                 .labelsHidden()
                 .controlSize(.small)
                 .frame(width: 155)
+                .help("Choose whether to capture app playback or phone mic.")
             }
 
             if device.preferences.audioSource == .playback {
-                Toggle("Keep Playing on Phone (--audio-dup)", isOn: preferenceBinding(\.audioDup))
-                    .toggleStyle(.switch)
-                    .controlSize(.mini)
-                    .font(.system(size: 11))
+                HStack(spacing: 5) {
+                    Toggle("Keep Playing on Phone (--audio-dup)", isOn: preferenceBinding(\.audioDup))
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
+                        .font(.system(size: 11))
+                        .help("Keep audio playing on the phone speaker while streaming to Mac.")
+                    FeatureInfoBadge(text: "Keep audio playing on the phone speaker while streaming to Mac.", size: 9)
+                }
             }
 
             HStack(spacing: 8) {
-                Text("Codec & Bitrate")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 4) {
+                    Text("Codec & Bitrate")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    FeatureInfoBadge(text: "Set audio compression format and streaming bitrate.", size: 9)
+                }
                 Spacer()
                 Picker("Audio Codec", selection: preferenceBinding(\.audioCodec)) {
                     ForEach(ScrcpyAudioCodec.allCases, id: \.self) { codec in
@@ -383,6 +435,7 @@ struct DeviceControlsView: View {
                 .labelsHidden()
                 .controlSize(.small)
                 .frame(width: 95)
+                .help("Choose audio compression codec.")
 
                 Picker("Audio Bitrate", selection: preferenceBinding(\.audioBitRateKbps)) {
                     ForEach([64, 128, 192, 256], id: \.self) { kbps in
@@ -394,13 +447,17 @@ struct DeviceControlsView: View {
                 .controlSize(.small)
                 .frame(width: 72)
                 .disabled(device.preferences.audioCodec == .raw)
+                .help("Choose audio streaming bitrate.")
             }
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
-                    Text("Audio Buffer")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.secondary)
+                    HStack(spacing: 4) {
+                        Text("Audio Buffer")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        FeatureInfoBadge(text: "Adjust audio latency buffer; higher values reduce stutter.", size: 9)
+                    }
                     Spacer()
                     Text("\(device.preferences.audioBufferMs) ms")
                         .font(.system(size: 11, weight: .semibold).monospacedDigit())
@@ -422,6 +479,7 @@ struct DeviceControlsView: View {
                     in: 20...300
                 )
                 .controlSize(.small)
+                .help("Adjust audio latency buffer (20–300 ms).")
             }
 
             Text("Android audio auto-uses >=100 ms wireless buffer. Mac Mic injects into Voice Recorder & VoIP via AudioPolicy (cellular SIM calls require Bluetooth HFP / USB-C).")
@@ -442,16 +500,16 @@ struct DeviceControlsView: View {
                 .foregroundStyle(.secondary)
 
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
-                featureChip("Low-Latency", icon: "hare.fill", keyPath: \.lowLatencyMode)
-                featureChip("Always on Top", icon: "pin.fill", keyPath: \.alwaysOnTop)
-                featureChip("Virtual Display", icon: "rectangle.on.rectangle", keyPath: \.virtualDisplayEnabled)
+                featureChip("Low-Latency", icon: "hare.fill", keyPath: \.lowLatencyMode, info: "Minimize buffering for faster touch and input response.")
+                featureChip("Always on Top", icon: "pin.fill", keyPath: \.alwaysOnTop, info: "Keep the mirrored phone window floating above other windows.")
+                featureChip("Virtual Display", icon: "rectangle.on.rectangle", keyPath: \.virtualDisplayEnabled, info: "Create an isolated virtual display instead of mirroring the main screen.")
                 uhidInputChip
-                featureChip("Gamepad", icon: "gamecontroller.fill", keyPath: \.gamepadEnabled)
-                featureChip("Keyboard", icon: "keyboard.fill", keyPath: \.keyboardInput)
-                featureChip("Mouse", icon: "cursorarrow.click", keyPath: \.mouseInput)
-                featureChip("Stay Awake", icon: "sun.max.fill", keyPath: \.stayAwake)
-                featureChip("Screen Off", icon: "iphone.slash", keyPath: \.turnScreenOff)
-                featureChip("Show Touches", icon: "hand.tap.fill", keyPath: \.showTouches)
+                featureChip("Gamepad", icon: "gamecontroller.fill", keyPath: \.gamepadEnabled, info: "Forward Mac game controller inputs to Android.")
+                featureChip("Keyboard", icon: "keyboard.fill", keyPath: \.keyboardInput, info: "Type on Android using your Mac keyboard.")
+                featureChip("Mouse", icon: "cursorarrow.click", keyPath: \.mouseInput, info: "Click, scroll, and drag on Android with your Mac mouse.")
+                featureChip("Stay Awake", icon: "sun.max.fill", keyPath: \.stayAwake, info: "Prevent the phone screen from sleeping while connected.")
+                featureChip("Screen Off", icon: "iphone.slash", keyPath: \.turnScreenOff, info: "Turn off the physical phone display while mirroring.")
+                featureChip("Show Touches", icon: "hand.tap.fill", keyPath: \.showTouches, info: "Show visual tap indicators on the Android screen.")
             }
         }
         .padding(10)
@@ -465,8 +523,8 @@ struct DeviceControlsView: View {
                 .foregroundStyle(.secondary)
 
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
-                featureChip("Android Audio", icon: "speaker.wave.2.fill", keyPath: \.audioEnabled)
-                featureChip("Clipboard Sync", icon: "doc.on.clipboard", keyPath: \.clipboardSync)
+                featureChip("Android Audio", icon: "speaker.wave.2.fill", keyPath: \.audioEnabled, info: "Stream audio from your Android device to your Mac.")
+                featureChip("Clipboard Sync", icon: "doc.on.clipboard", keyPath: \.clipboardSync, info: "Sync copied text between Mac and Android during a session.")
                 autoClipboardChip
                 notificationMirrorChip
                 touchIDLockChip
@@ -479,48 +537,56 @@ struct DeviceControlsView: View {
 
     private var touchIDLockChip: some View {
         let enabled = appState.isScreenAuthRequired
+        let info = "Require Touch ID to unlock and view the mirrored screen."
         return Button {
             appState.setScreenAuthRequired(!enabled)
         } label: {
-            chipLabel("Touch ID Lock", icon: "lock.shield.fill", enabled: enabled)
+            chipLabel("Touch ID Lock", icon: "lock.shield.fill", enabled: enabled, info: info)
         }
         .buttonStyle(.plain)
+        .help(info)
     }
 
     private var uhidInputChip: some View {
         let enabled = device.preferences.hidInputMode == .uhid
+        let info = "Use kernel UHID for native keyboard layouts and hardware-like input."
         return Button {
             var updated = device.preferences
             updated.hidInputMode = enabled ? .sdk : .uhid
             Task { await appState.updatePreferences(updated, for: device.id) }
         } label: {
-            chipLabel("UHID Input", icon: "keyboard.badge.ellipsis", enabled: enabled)
+            chipLabel("UHID Input", icon: "keyboard.badge.ellipsis", enabled: enabled, info: info)
         }
         .buttonStyle(.plain)
+        .help(info)
     }
 
     private var notificationMirrorChip: some View {
         let enabled = device.preferences.notificationMirroring
+        let info = "Mirror Android notifications to your Mac notification center."
         return Button {
             Task { await appState.setNotificationMirroringEnabled(!enabled, for: device.id) }
         } label: {
-            chipLabel("Notifications", icon: "bell.badge.fill", enabled: enabled)
+            chipLabel("Notifications", icon: "bell.badge.fill", enabled: enabled, info: info)
         }
         .buttonStyle(.plain)
+        .help(info)
     }
 
     private var autoClipboardChip: some View {
         let enabled = appState.isAutoClipboardSyncEnabled
+        let info = "Automatically sync clipboard changes both ways in the background."
         return Button {
             appState.setAutoClipboardSyncEnabled(!enabled)
         } label: {
-            chipLabel("Auto Clipboard", icon: "arrow.triangle.2.circlepath.doc.on.clipboard", enabled: enabled)
+            chipLabel("Auto Clipboard", icon: "arrow.triangle.2.circlepath.doc.on.clipboard", enabled: enabled, info: info)
         }
         .buttonStyle(.plain)
+        .help(info)
     }
 
-    private func chipLabel(_ title: String, icon: String, enabled: Bool) -> some View {
-        HStack(spacing: 6) {
+    private func chipLabel(_ title: String, icon: String, enabled: Bool, info: String) -> some View {
+        HStack(spacing: 5) {
             Image(systemName: icon)
                 .font(.system(size: 10.5))
                 .foregroundStyle(enabled ? Color.accentColor : .secondary)
@@ -529,6 +595,7 @@ struct DeviceControlsView: View {
                 .font(.system(size: 11, weight: enabled ? .semibold : .regular))
                 .lineLimit(1)
             Spacer()
+            FeatureInfoBadge(text: info, size: 9)
             Circle()
                 .fill(enabled ? Color.accentColor : Color.primary.opacity(0.16))
                 .frame(width: 6, height: 6)
@@ -547,40 +614,21 @@ struct DeviceControlsView: View {
 
     private var hotkeyChip: some View {
         let enabled = appState.isGlobalHotkeyEnabled
+        let info = "Toggle the global ⌘⇧P shortcut to show or hide TailDroid."
         return Button {
             appState.setGlobalHotkeyEnabled(!enabled)
         } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "command.square.fill")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(enabled ? Color.accentColor : .secondary)
-                    .frame(width: 14)
-                Text("⌘⇧P Hotkey")
-                    .font(.system(size: 11, weight: enabled ? .semibold : .regular))
-                    .lineLimit(1)
-                Spacer()
-                Circle()
-                    .fill(enabled ? Color.accentColor : Color.primary.opacity(0.16))
-                    .frame(width: 6, height: 6)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(enabled ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.035))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .stroke(enabled ? Color.accentColor.opacity(0.35) : Color.primary.opacity(0.07), lineWidth: 0.5)
-            )
+            chipLabel("⌘⇧P Hotkey", icon: "command.square.fill", enabled: enabled, info: info)
         }
         .buttonStyle(.plain)
+        .help(info)
     }
 
     private func featureChip(
         _ title: String,
         icon: String,
-        keyPath: WritableKeyPath<DisplayPreferences, Bool>
+        keyPath: WritableKeyPath<DisplayPreferences, Bool>,
+        info: String
     ) -> some View {
         let enabled = device.preferences[keyPath: keyPath]
         return Button {
@@ -588,31 +636,10 @@ struct DeviceControlsView: View {
             updated[keyPath: keyPath] = !enabled
             Task { await appState.updatePreferences(updated, for: device.id) }
         } label: {
-            HStack(spacing: 6) {
-                Image(systemName: icon)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(enabled ? Color.accentColor : .secondary)
-                    .frame(width: 14)
-                Text(title)
-                    .font(.system(size: 11, weight: enabled ? .semibold : .regular))
-                    .lineLimit(1)
-                Spacer()
-                Circle()
-                    .fill(enabled ? Color.accentColor : Color.primary.opacity(0.16))
-                    .frame(width: 6, height: 6)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(enabled ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.035))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .stroke(enabled ? Color.accentColor.opacity(0.35) : Color.primary.opacity(0.07), lineWidth: 0.5)
-            )
+            chipLabel(title, icon: icon, enabled: enabled, info: info)
         }
         .buttonStyle(.plain)
+        .help(info)
     }
 
     // MARK: - Tools: Hardware Controls
@@ -627,37 +654,38 @@ struct DeviceControlsView: View {
                 columns: [GridItem(.flexible(), spacing: 5), GridItem(.flexible(), spacing: 5), GridItem(.flexible(), spacing: 5)],
                 spacing: 5
             ) {
-                hardwareButton("Wake/Lock", icon: "power") {
+                hardwareButton("Wake/Lock", icon: "power", info: "Toggle the phone screen wake or lock state.") {
                     Task { await appState.sendKeyEvent(.power, to: device.id) }
                 }
-                hardwareButton("Vol -", icon: "speaker.minus.fill") {
+                hardwareButton("Vol -", icon: "speaker.minus.fill", info: "Decrease Android volume.") {
                     Task { await appState.sendKeyEvent(.volumeDown, to: device.id) }
                 }
-                hardwareButton("Vol +", icon: "speaker.plus.fill") {
+                hardwareButton("Vol +", icon: "speaker.plus.fill", info: "Increase Android volume.") {
                     Task { await appState.sendKeyEvent(.volumeUp, to: device.id) }
                 }
-                hardwareButton("Mute", icon: "speaker.slash.fill") {
+                hardwareButton("Mute", icon: "speaker.slash.fill", info: "Mute or unmute Android volume.") {
                     Task { await appState.sendKeyEvent(.volumeMute, to: device.id) }
                 }
-                hardwareButton("Back", icon: "chevron.left") {
+                hardwareButton("Back", icon: "chevron.left", info: "Trigger the Android Back navigation button.") {
                     Task { await appState.sendKeyEvent(.back, to: device.id) }
                 }
-                hardwareButton("Home", icon: "circle.circle") {
+                hardwareButton("Home", icon: "circle.circle", info: "Return to the Android Home screen.") {
                     Task { await appState.sendKeyEvent(.home, to: device.id) }
                 }
-                hardwareButton("Recents", icon: "square.stack") {
+                hardwareButton("Recents", icon: "square.stack", info: "Open the Android recent apps switcher.") {
                     Task { await appState.sendKeyEvent(.appSwitch, to: device.id) }
                 }
                 hardwareButton(
                     viewState.isAutoRotationEnabled ? "Auto-Rotate" : "Locked Rot.",
                     icon: viewState.isAutoRotationEnabled ? "rotate.right.fill" : "lock.rotation",
-                    tint: viewState.isAutoRotationEnabled ? .accentColor : .orange
+                    tint: viewState.isAutoRotationEnabled ? .accentColor : .orange,
+                    info: "Toggle Android screen auto-rotation on or off."
                 ) {
                     let next = !viewState.isAutoRotationEnabled
                     viewState.isAutoRotationEnabled = next
                     Task { await appState.setAutoRotation(next, for: device.id) }
                 }
-                hardwareButton("Restart ADB", icon: "arrow.clockwise.circle", tint: .orange) {
+                hardwareButton("Restart ADB", icon: "arrow.clockwise.circle", tint: .orange, info: "Restart the local ADB server to fix connection issues.") {
                     Task { await appState.restartADBServer() }
                 }
             }
@@ -671,6 +699,7 @@ struct DeviceControlsView: View {
         _ title: String,
         icon: String,
         tint: Color = .accentColor,
+        info: String,
         action: @escaping () -> Void
     ) -> some View {
         let requiresConnection = title != "Restart ADB"
@@ -695,8 +724,13 @@ struct DeviceControlsView: View {
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .stroke(Color.primary.opacity(0.08), lineWidth: 0.5)
             )
+            .overlay(alignment: .topTrailing) {
+                FeatureInfoBadge(text: info, size: 8.5)
+                    .padding(4)
+            }
         }
         .buttonStyle(.plain)
+        .help(info)
         .disabled(!enabled)
     }
 
@@ -709,22 +743,26 @@ struct DeviceControlsView: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button {
-                    viewState.isAddingPinnedApp.toggle()
-                    if viewState.isAddingPinnedApp && viewState.installedPackages.isEmpty && isConnected {
-                        viewState.isLoadingPackages = true
-                        Task {
-                            let packages = await appState.loadInstalledPackages(for: device.id)
-                            viewState.installedPackages = packages
-                            viewState.isLoadingPackages = false
+                HStack(spacing: 4) {
+                    Button {
+                        viewState.isAddingPinnedApp.toggle()
+                        if viewState.isAddingPinnedApp && viewState.installedPackages.isEmpty && isConnected {
+                            viewState.isLoadingPackages = true
+                            Task {
+                                let packages = await appState.loadInstalledPackages(for: device.id)
+                                viewState.installedPackages = packages
+                                viewState.isLoadingPackages = false
+                            }
                         }
+                    } label: {
+                        Label(viewState.isAddingPinnedApp ? "Cancel" : "Pin", systemImage: viewState.isAddingPinnedApp ? "xmark" : "plus")
+                            .font(.system(size: 10.5, weight: .medium))
                     }
-                } label: {
-                    Label(viewState.isAddingPinnedApp ? "Cancel" : "Pin", systemImage: viewState.isAddingPinnedApp ? "xmark" : "plus")
-                        .font(.system(size: 10.5, weight: .medium))
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .help("Browse or enter an app package to pin for 1-tap launch.")
+                    FeatureInfoBadge(text: "Browse or enter an app package to pin for 1-tap launch.", size: 9)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
             }
 
             if device.pinnedApps.isEmpty && !viewState.isAddingPinnedApp {
@@ -750,6 +788,7 @@ struct DeviceControlsView: View {
                                 }
                             }
                             .buttonStyle(.plain)
+                            .help("Launch \(app.name) on the phone.")
                             .disabled(!isConnected || appState.isPerformingAction)
 
                             Button {
@@ -760,7 +799,7 @@ struct DeviceControlsView: View {
                                     .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.plain)
-                            .help("Open in Virtual Window")
+                            .help("Launch \(app.name) in an isolated virtual window.")
                             .disabled(!isConnected || appState.isPerformingAction)
 
                             Button {
@@ -771,7 +810,7 @@ struct DeviceControlsView: View {
                                     .foregroundStyle(.orange)
                             }
                             .buttonStyle(.plain)
-                            .help("Force Stop")
+                            .help("Force stop \(app.name) on the phone.")
                             .disabled(!isConnected || appState.isPerformingAction)
 
                             Button {
@@ -782,6 +821,9 @@ struct DeviceControlsView: View {
                                     .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.plain)
+                            .help("Remove \(app.name) from pinned apps.")
+
+                            FeatureInfoBadge(text: "Tap name to launch, or use icons to pop out, force stop, or remove.", size: 8.5)
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 6)
@@ -977,32 +1019,37 @@ struct DeviceControlsView: View {
                 .foregroundStyle(.secondary)
 
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
-                actionTile("Push Clipboard", icon: "arrow.up.doc.on.clipboard") {
+                actionTile("Push Clipboard", icon: "arrow.up.doc.on.clipboard", info: "Copy your Mac clipboard text to the phone.") {
                     Task { await appState.pushMacClipboard(to: device.id) }
                 }
-                actionTile("Pull Clipboard", icon: "arrow.down.doc") {
+                actionTile("Pull Clipboard", icon: "arrow.down.doc", info: "Copy the phone clipboard text to your Mac.") {
                     Task { await appState.pullPhoneClipboard(from: device.id) }
                 }
-                actionTile("Screenshot", icon: "camera.fill") {
+                actionTile("Screenshot", icon: "camera.fill", info: "Capture a PNG screenshot of the phone screen to your Mac.") {
                     Task { await appState.takeScreenshot(deviceID: device.id) }
                 }
                 actionTile(
                     isRecording ? "Stop Recording" : "Record Screen",
                     icon: isRecording ? "stop.circle.fill" : "record.circle",
-                    tint: isRecording ? .red : .accentColor
+                    tint: isRecording ? .red : .accentColor,
+                    info: "Start or stop recording the phone screen to a video file."
                 ) {
                     Task { await appState.toggleRecording(deviceID: device.id) }
                 }
             }
             .disabled(!isConnected || appState.isPerformingAction)
 
-            Toggle("Auto Clipboard Sync (2-Way)", isOn: Binding(
-                get: { appState.autoClipboardSyncEnabled },
-                set: { appState.setAutoClipboardSyncEnabled($0) }
-            ))
-            .toggleStyle(.switch)
-            .controlSize(.mini)
-            .font(.system(size: 11))
+            HStack(spacing: 5) {
+                Toggle("Auto Clipboard Sync (2-Way)", isOn: Binding(
+                    get: { appState.autoClipboardSyncEnabled },
+                    set: { appState.setAutoClipboardSyncEnabled($0) }
+                ))
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .font(.system(size: 11))
+                .help("Automatically keep Mac and phone clipboards in sync.")
+                FeatureInfoBadge(text: "Automatically keep Mac and phone clipboards in sync.", size: 9)
+            }
         }
         .padding(10)
         .modernCard()
@@ -1017,25 +1064,28 @@ struct DeviceControlsView: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button {
-                    openWindow(id: "tools-window")
-                } label: {
-                    Label("Pop Out", systemImage: "arrow.up.forward.app")
-                        .font(.system(size: 10.5, weight: .medium))
+                HStack(spacing: 4) {
+                    Button {
+                        openWindow(id: "tools-window")
+                    } label: {
+                        Label("Pop Out", systemImage: "arrow.up.forward.app")
+                            .font(.system(size: 10.5, weight: .medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .help("Open in standalone window for drag & drop from Finder")
+                    FeatureInfoBadge(text: "Open tools in a standalone window for Finder drag & drop.", size: 9)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
-                .help("Open in standalone window for drag & drop from Finder")
             }
 
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
-                actionTile("Send File…", icon: "arrow.up.circle.fill") {
+                actionTile("Send File…", icon: "arrow.up.circle.fill", info: "Pick a file on Mac to send to the phone's Downloads folder.") {
                     Task { await appState.sendFileToPhone(deviceID: device.id) }
                 }
-                actionTile("Pull File…", icon: "arrow.down.circle.fill") {
+                actionTile("Pull File…", icon: "arrow.down.circle.fill", info: "Download the file at the remote path from phone to Mac.") {
                     Task { await appState.pullFileFromPhone(deviceID: device.id, remotePath: viewState.remotePullPath) }
                 }
-                actionTile("Install APK…", icon: "shippingbox.fill") {
+                actionTile("Install APK…", icon: "shippingbox.fill", info: "Select an APK file on Mac to install on the phone.") {
                     Task { await appState.installAPKWithPanel(for: device.id) }
                 }
             }
@@ -1115,13 +1165,17 @@ struct DeviceControlsView: View {
                     .stroke(Color.primary.opacity(0.08), lineWidth: 0.5)
             )
 
-            Toggle("Auto-Open Dropped Files on Phone", isOn: Binding(
-                get: { appState.autoOpenDroppedFiles },
-                set: { appState.setAutoOpenDroppedFiles($0) }
-            ))
-            .toggleStyle(.switch)
-            .controlSize(.mini)
-            .font(.system(size: 11))
+            HStack(spacing: 5) {
+                Toggle("Auto-Open Dropped Files on Phone", isOn: Binding(
+                    get: { appState.autoOpenDroppedFiles },
+                    set: { appState.setAutoOpenDroppedFiles($0) }
+                ))
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .font(.system(size: 11))
+                .help("Automatically open files on the phone right after dropping them.")
+                FeatureInfoBadge(text: "Automatically open files on the phone right after dropping them.", size: 9)
+            }
         }
         .padding(10)
         .modernCard()
@@ -1145,6 +1199,7 @@ struct DeviceControlsView: View {
         _ title: String,
         icon: String,
         tint: Color = .accentColor,
+        info: String,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
@@ -1156,6 +1211,7 @@ struct DeviceControlsView: View {
                     .font(.system(size: 11.5, weight: .medium))
                     .lineLimit(1)
                 Spacer()
+                FeatureInfoBadge(text: info, size: 9)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
@@ -1169,6 +1225,7 @@ struct DeviceControlsView: View {
             )
         }
         .buttonStyle(.plain)
+        .help(info)
     }
 
     // MARK: - Helpers
@@ -1189,6 +1246,15 @@ struct DeviceControlsView: View {
         case .balanced: return "60 fps · 1600p · HEVC"
         case .sharp: return "60 fps · 1920p · H.264"
         case .tailscaleSaver: return "60 fps · 1080p · 4M"
+        }
+    }
+
+    private func presetHelp(_ profile: PerformanceProfile) -> String {
+        switch profile {
+        case .ultraSmooth: return "Prioritize 90 fps fluidity at 1280p using HEVC."
+        case .balanced: return "Balance 60 fps smoothness and 1600p clarity with HEVC."
+        case .sharp: return "Maximize sharpness at 1920p using H.264."
+        case .tailscaleSaver: return "Lower 4 Mbps bitrate for smooth Tailscale remote streaming."
         }
     }
 

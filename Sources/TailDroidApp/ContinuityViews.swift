@@ -195,6 +195,7 @@ public struct AppBubblesView: View {
             HStack {
                 Label("Bubble Window Options", systemImage: "macwindow")
                     .font(.system(size: 12, weight: .semibold))
+                FeatureInfoBadge(text: "Choose a virtual display size preset (Compact, Wide, or Mini) for newly launched app bubbles.")
                 Spacer()
                 Text("\(viewState.selectedPreset.windowSize.width)×\(viewState.selectedPreset.windowSize.height)")
                     .font(.system(size: 10.5, weight: .medium).monospacedDigit())
@@ -218,6 +219,7 @@ public struct AppBubblesView: View {
                             .foregroundStyle(isSelected ? .white : .primary)
                     }
                     .buttonStyle(.plain)
+                    .help(presetHelpText(preset))
                 }
             }
             .padding(2)
@@ -231,6 +233,7 @@ public struct AppBubblesView: View {
                     Text("FPS")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary)
+                    FeatureInfoBadge(text: "Target frame rate for the app bubble stream. Higher FPS is smoother but uses more bandwidth.")
                     Picker("FPS", selection: $viewState.fps) {
                         ForEach(fpsOptions, id: \.self) { value in
                             Text("\(value)").tag(value)
@@ -239,14 +242,19 @@ public struct AppBubblesView: View {
                     .labelsHidden()
                     .pickerStyle(.segmented)
                     .frame(width: 190)
+                    .help("Target frame rate (30–120 FPS) for the bubble virtual display")
                 }
 
                 Spacer()
 
-                Toggle("Always on Top", isOn: $viewState.alwaysOnTop)
-                    .toggleStyle(.switch)
-                    .controlSize(.mini)
-                    .font(.system(size: 11))
+                HStack(spacing: 5) {
+                    Toggle("Always on Top", isOn: $viewState.alwaysOnTop)
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
+                        .font(.system(size: 11))
+                        .help("Keep launched app bubble windows floating above other Mac windows")
+                    FeatureInfoBadge(text: "Keeps the app bubble window floating above other Mac windows.")
+                }
             }
         }
         .padding(11)
@@ -258,6 +266,7 @@ public struct AppBubblesView: View {
             HStack {
                 Label("Installed Apps", systemImage: "square.grid.2x2")
                     .font(.system(size: 12, weight: .semibold))
+                FeatureInfoBadge(text: "Star apps to pin them to the top. Launch Bubble opens an app in its own virtual display window.")
                 Spacer()
                 Button {
                     Task { await reloadPackages() }
@@ -340,6 +349,8 @@ public struct AppBubblesView: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
                 .disabled(!isConnected || activeTarget == nil || viewState.manualPackageName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .help("Open this package in its own virtual display bubble window")
+                FeatureInfoBadge(text: "Launches the entered Android package in an isolated virtual display window.")
             }
         }
         .padding(11)
@@ -391,6 +402,7 @@ public struct AppBubblesView: View {
             .buttonStyle(.bordered)
             .controlSize(.small)
             .disabled(!isConnected || activeTarget == nil)
+            .help("Open \(info.name) in its own virtual display bubble window")
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
@@ -405,6 +417,7 @@ public struct AppBubblesView: View {
             HStack {
                 Label("Active Sessions", systemImage: "rectangle.stack")
                     .font(.system(size: 12, weight: .semibold))
+                FeatureInfoBadge(text: "Close ends the virtual display session; Reopen relaunches it with its saved window configuration.")
                 Spacer()
                 Button("Refresh States") {
                     appState.appBubbleManager.refreshSessionStates()
@@ -451,6 +464,7 @@ public struct AppBubblesView: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+                    .help("Stop and close this app bubble session")
                 } else {
                     Button("Reopen") {
                         guard let target = activeTarget else { return }
@@ -461,6 +475,7 @@ public struct AppBubblesView: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .disabled(!isConnected || activeTarget == nil)
+                    .help("Relaunch this app bubble with its saved configuration")
                 }
             }
 
@@ -569,6 +584,14 @@ public struct AppBubblesView: View {
         case .compact: return "Compact"
         case .wide: return "Wide"
         case .mini: return "Mini"
+        }
+    }
+
+    private func presetHelpText(_ preset: BubbleWindowPreset) -> String {
+        switch preset {
+        case .compact: return "Compact phone-sized bubble window (\(preset.windowSize.width)×\(preset.windowSize.height))"
+        case .wide: return "Wide tablet-style bubble window (\(preset.windowSize.width)×\(preset.windowSize.height))"
+        case .mini: return "Mini floating bubble window (\(preset.windowSize.width)×\(preset.windowSize.height))"
         }
     }
 }
@@ -693,8 +716,13 @@ public struct MacroLibraryView: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
+            .help("Import a macro definition from a .json file")
+
+            FeatureInfoBadge(text: "Import or Export macros as JSON files to back up or share automation steps.")
 
             Spacer()
+
+            FeatureInfoBadge(text: "Immediately stops any running macro playback. Press ⌘⇧M to run the top macro.")
 
             Button {
                 appState.macroRunner.stop()
@@ -783,12 +811,14 @@ public struct MacroLibraryView: View {
                         Label("Run (⌘⇧M)", systemImage: "play.fill")
                     }
                     .keyboardShortcut("m", modifiers: [.command, .shift])
+                    .help("Preview and run this macro (shortcut: ⌘⇧M)")
                 } else {
                     Button {
                         viewState.previewMacro = macro
                     } label: {
                         Label("Run", systemImage: "play.fill")
                     }
+                    .help("Preview and run this macro")
                 }
             }
             .buttonStyle(.borderedProminent)
@@ -801,18 +831,21 @@ public struct MacroLibraryView: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
+            .help("Edit macro steps and target package")
 
             Button("Duplicate") {
                 duplicateMacro(macro)
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
+            .help("Create a copy of this macro")
 
             Button("Export") {
                 exportMacroJSON(macro)
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
+            .help("Export this macro as a .json file")
 
             Button(role: .destructive) {
                 deleteMacro(macro)
@@ -1161,6 +1194,9 @@ public struct MacroEditorView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(recorder.isRecording ? .red : .accentColor)
                 .controlSize(.small)
+                .help(recorder.isRecording ? "Stop capturing mouse clicks and drags" : "Record live clicks and drags as macro steps (requires Accessibility permission)")
+
+                FeatureInfoBadge(text: "Captures live mouse clicks and drags as normalized coordinates. Requires macOS Accessibility permission; manual step entry works without it.")
 
                 if !recorder.recordedSteps.isEmpty {
                     Button("Append \(recorder.recordedSteps.count) Recorded Step(s)") {
@@ -1460,13 +1496,17 @@ public struct HandoffView: View {
                 Label("URL Handoff", systemImage: "arrow.triangle.2.circlepath")
                     .font(.system(size: 12, weight: .semibold))
                 Spacer()
-                Toggle("Auto-open incoming on Mac", isOn: Binding(
-                    get: { appState.handoffService.preferences.autoOpenOnMac },
-                    set: { appState.handoffService.preferences.autoOpenOnMac = $0 }
-                ))
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-                .font(.system(size: 11))
+                HStack(spacing: 5) {
+                    Toggle("Auto-open incoming on Mac", isOn: Binding(
+                        get: { appState.handoffService.preferences.autoOpenOnMac },
+                        set: { appState.handoffService.preferences.autoOpenOnMac = $0 }
+                    ))
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .font(.system(size: 11))
+                    .help("Automatically open URLs sent from Android in your Mac's default browser")
+                    FeatureInfoBadge(text: "When enabled, URLs received from your Android device open automatically on your Mac.")
+                }
             }
 
             HStack(spacing: 8) {
@@ -1494,6 +1534,8 @@ public struct HandoffView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .help("Grab the active Safari or Chrome browser tab URL")
+                FeatureInfoBadge(text: "Grabs the URL from your frontmost Safari or Chrome tab so you can hand it off to your phone.")
             }
             .padding(8)
             .background(
@@ -1515,6 +1557,8 @@ public struct HandoffView: View {
                 .controlSize(.small)
                 .keyboardShortcut("l", modifiers: [.command, .shift])
                 .disabled(!isConnected || activeTarget == nil)
+                .help("Send this URL to open on your Android phone (⌘⇧L)")
+                FeatureInfoBadge(text: "Pushes the URL to your connected Android device and opens it in its browser (⌘⇧L).")
             }
 
             if let feedback = viewState.feedbackText {
@@ -1529,8 +1573,11 @@ public struct HandoffView: View {
 
     private var handoffHistoryCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("Handoff History", systemImage: "clock.arrow.circlepath")
-                .font(.system(size: 12, weight: .semibold))
+            HStack(spacing: 6) {
+                Label("Handoff History", systemImage: "clock.arrow.circlepath")
+                    .font(.system(size: 12, weight: .semibold))
+                FeatureInfoBadge(text: "Open on Mac launches the URL locally; Open on Android sends it back to your phone.")
+            }
 
             if appState.handoffService.history.isEmpty {
                 Text("No handoff events recorded yet.")
@@ -1573,6 +1620,7 @@ public struct HandoffView: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
+            .help("Open this URL in your Mac's default browser")
 
             Button("Open on Android") {
                 guard let url = HandoffService.validateURL(item.urlString) else { return }
@@ -1581,6 +1629,7 @@ public struct HandoffView: View {
             .buttonStyle(.bordered)
             .controlSize(.small)
             .disabled(!isConnected || activeTarget == nil)
+            .help("Send and open this URL on your Android phone")
 
             Button("Copy") {
                 NSPasteboard.general.clearContents()
@@ -1603,6 +1652,7 @@ public struct HandoffView: View {
             HStack {
                 Label("Remote Hotspot", systemImage: "personalhotspot")
                     .font(.system(size: 12, weight: .semibold))
+                FeatureInfoBadge(text: "Probe checks tether state, Toggle/Disable switches the Android hotspot over ADB, and Open Tethering Settings opens Android's hotspot screen.")
                 Spacer()
                 hotspotPill(hotspotState.status)
             }
@@ -1627,6 +1677,7 @@ public struct HandoffView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(!isConnected || activeTarget == nil || appState.hotspotController.isBusy)
+                .help("Query the current Android hotspot status over ADB")
 
                 Button(hotspotState.status == .enabled ? "Disable Hotspot" : "Toggle Hotspot") {
                     guard let deviceID = selectedDevice?.id, let target = activeTarget else { return }
@@ -1643,6 +1694,7 @@ public struct HandoffView: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
                 .disabled(!isConnected || activeTarget == nil || appState.hotspotController.isBusy)
+                .help(hotspotState.status == .enabled ? "Turn off the Android Wi-Fi hotspot" : "Enable or toggle the Android Wi-Fi hotspot")
 
                 Button("Open Tethering Settings") {
                     guard let target = activeTarget else { return }
@@ -1653,6 +1705,7 @@ public struct HandoffView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(!isConnected || activeTarget == nil)
+                .help("Open Android's Hotspot & Tethering settings screen on the phone")
 
                 Spacer()
             }
@@ -1758,6 +1811,7 @@ public struct CameraView: View {
             HStack {
                 Label("Virtual Webcam Receiver", systemImage: "video.fill")
                     .font(.system(size: 12, weight: .semibold))
+                FeatureInfoBadge(text: "Listens for incoming Android camera video frames and feeds them to the macOS virtual webcam.")
                 Spacer()
                 Button(streamState.isStreaming ? "Stop Receiver" : "Start Receiver") {
                     if streamState.isStreaming {
@@ -1774,32 +1828,41 @@ public struct CameraView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(streamState.isStreaming ? .red : .accentColor)
                 .controlSize(.small)
+                .help(streamState.isStreaming ? "Stop listening for Android camera frames" : "Start listening for Android camera frames")
             }
 
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Lens")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                    HStack(spacing: 4) {
+                        Text("Lens")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        FeatureInfoBadge(text: "Selects the Android phone's Rear or Front camera lens.")
+                    }
                     Picker("Lens", selection: $viewState.lens) {
                         Text("Rear").tag(CameraLens.rear)
                         Text("Front").tag(CameraLens.front)
                     }
                     .labelsHidden()
                     .pickerStyle(.segmented)
+                    .help("Choose Rear or Front Android camera")
                     .onChange(of: viewState.lens) { _, _ in applyCameraSettings() }
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Profile")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                    HStack(spacing: 4) {
+                        Text("Profile")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        FeatureInfoBadge(text: "Sets the virtual webcam stream resolution and frame rate (720p30 or 1080p30).")
+                    }
                     Picker("Profile", selection: $viewState.profile) {
                         Text("720p30").tag(CameraProfile.p720x30)
                         Text("1080p30").tag(CameraProfile.p1080x30)
                     }
                     .labelsHidden()
                     .pickerStyle(.segmented)
+                    .help("Choose 720p30 or 1080p30 stream resolution")
                     .onChange(of: viewState.profile) { _, _ in applyCameraSettings() }
                 }
 
@@ -1902,12 +1965,16 @@ public struct CameraView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
+                .help("Install and register the CMIO Camera Extension with macOS")
+
+                FeatureInfoBadge(text: "Registers the macOS Camera Extension (requires approval in Login Items & Extensions); Deactivate removes it.")
 
                 Button("Deactivate System Extension") {
                     appState.virtualCameraManager.requestDeactivation()
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .help("Uninstall and deactivate the macOS Camera Extension")
 
                 Button("Open Login Items & Extensions") {
                     if let url = URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension") {
