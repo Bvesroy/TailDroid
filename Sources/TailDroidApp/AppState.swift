@@ -1097,11 +1097,10 @@ public final class AppState: ObservableObject {
         isPerformingAction = true
         defer { isPerformingAction = false }
         if let device = devices.first(where: { $0.id == deviceID }),
-           device.preferences.streamMode == .audioOnly || device.preferences.virtualDisplayEnabled {
+           device.preferences.streamMode == .audioOnly {
             await scrcpyManager.stopAll()
             var restored = preCallPreferencesByDevice.removeValue(forKey: deviceID) ?? device.preferences
             restored.streamMode = .mirror
-            restored.virtualDisplayEnabled = false
             if restored.audioSource == .voiceCallDownlink {
                 restored.audioSource = .playback
             }

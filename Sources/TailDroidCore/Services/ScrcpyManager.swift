@@ -21,11 +21,16 @@ public final class ScrcpyManager: ScrcpyManaging, @unchecked Sendable {
         preferences: DisplayPreferences,
         recordURL: URL? = nil
     ) async throws -> Int32 {
-        let arguments = Self.buildArguments(
+        var arguments = Self.buildArguments(
             target: target,
             preferences: preferences,
             recordURL: recordURL
         )
+        if preferences.virtualDisplayEnabled,
+           preferences.streamMode == .mirror,
+           !arguments.contains(where: { $0.hasPrefix("--start-app=") }) {
+            arguments.append("--start-app=com.android.settings")
+        }
 
         if let existingPID = lock.withLock({
             if let pid = activePIDs[target] {
