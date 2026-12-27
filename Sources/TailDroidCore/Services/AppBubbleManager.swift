@@ -1,4 +1,5 @@
 import Combine
+import CoreGraphics
 import Foundation
 
 /// Manages floating Android app bubble sessions using independent `scrcpy` virtual-display processes.
@@ -46,6 +47,36 @@ public final class AppBubbleManager: ObservableObject {
         "\(deviceID.uuidString)|\(packageName)"
     }
 
+    /// Computes the window origin `(x, y)` inside `screenFrame` with a 16pt margin for a snap target.
+    nonisolated public static func origin(
+        for cornerSnap: BubbleCornerSnap,
+        windowSize: (width: Int, height: Int),
+        screenFrame: CGRect
+    ) -> (x: Int, y: Int)? {
+        let margin: CGFloat = 16
+        let minX = screenFrame.minX + margin
+        let maxX = max(minX, screenFrame.maxX - CGFloat(windowSize.width) - margin)
+        let topY = screenFrame.minY + margin
+        let bottomY = max(topY, screenFrame.maxY - CGFloat(windowSize.height) - margin)
+
+        switch cornerSnap {
+        case .free:
+            return nil
+        case .topLeft:
+            return (x: Int(minX.rounded()), y: Int(topY.rounded()))
+        case .topRight:
+            return (x: Int(maxX.rounded()), y: Int(topY.rounded()))
+        case .bottomLeft:
+            return (x: Int(minX.rounded()), y: Int(bottomY.rounded()))
+        case .bottomRight:
+            return (x: Int(maxX.rounded()), y: Int(bottomY.rounded()))
+        case .center:
+            let centerX = max(minX, screenFrame.midX - CGFloat(windowSize.width) / 2.0)
+            let centerY = max(topY, screenFrame.midY - CGFloat(windowSize.height) / 2.0)
+            return (x: Int(centerX.rounded()), y: Int(centerY.rounded()))
+        }
+    }
+
     /// Builds `scrcpy 5.1` CLI arguments for a floating virtual-display app bubble.
     public static func buildBubbleArguments(
         target: String,
@@ -80,7 +111,13 @@ public final class AppBubbleManager: ObservableObject {
         if let windowHeight = config.windowHeight {
             args.append("--window-height=\(windowHeight)")
         }
-        if !audioEnabled {
+        if audioEnabled || config.audioEnabled {
+            args.append(contentsOf: [
+                "--audio-source=playback",
+                "--audio-codec=opus",
+                "--audio-buffer=100"
+            ])
+        } else {
             args.append("--no-audio")
         }
 
@@ -94,7 +131,8 @@ public final class AppBubbleManager: ObservableObject {
         target: String,
         packageName: String,
         displayName: String,
-        configuration: VirtualDisplayConfiguration? = nil
+        configuration: VirtualDisplayConfiguration? = nil,
+        screenFrame: CGRect? = nil
     ) async -> FloatingAppSession {
         if let existingIndex = sessions.firstIndex(where: {
             $0.deviceID == deviceID && $0.packageName == packageName && $0.state == .running
@@ -108,13 +146,25 @@ public final class AppBubbleManager: ObservableObject {
         }
 
         let key = Self.preferenceKey(deviceID: deviceID, packageName: packageName)
-        let effectiveConfig = configuration ?? savedPreferences[key]?.displayConfig ?? VirtualDisplayConfiguration()
+        var resolvedConfig = configuration ?? savedPreferences[key]?.displayConfig ?? VirtualDisplayConfiguration()
+        if resolvedConfig.windowX == nil && resolvedConfig.windowY == nil {
+            let fallbackWindowSize = BubbleWindowPreset.compact.windowSize
+            let windowSize = (
+                width: resolvedConfig.windowWidth ?? fallbackWindowSize.width,
+                height: resolvedConfig.windowHeight ?? fallbackWindowSize.height
+            )
+            let targetScreenFrame = screenFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+            if let origin = Self.origin(for: resolvedConfig.cornerSnap, windowSize: windowSize, screenFrame: targetScreenFrame) {
+                resolvedConfig.windowX = origin.x
+                resolvedConfig.windowY = origin.y
+            }
+        }
 
         let session = FloatingAppSession(
             deviceID: deviceID,
             packageName: packageName,
             displayName: displayName,
-            configuration: effectiveConfig,
+            configuration: resolvedConfig,
             state: .starting
         )
         sessions.append(session)

@@ -39,6 +39,106 @@ struct ContinuityTests {
         #expect(args.contains("--window-y=80"))
         #expect(args.contains("--window-width=420"))
         #expect(args.contains("--window-height=760"))
+        #expect(args.contains("--no-audio"))
+    }
+
+    @Test
+    func bubbleCornerSnapOriginMathComputesMarginsAndCenter() {
+        let screen = CGRect(x: 100, y: 50, width: 1440, height: 900)
+        let windowSize = (width: 420, height: 760)
+
+        #expect(AppBubbleManager.origin(for: .free, windowSize: windowSize, screenFrame: screen) == nil)
+
+        let topLeft = AppBubbleManager.origin(for: .topLeft, windowSize: windowSize, screenFrame: screen)
+        #expect(topLeft?.x == 116)
+        #expect(topLeft?.y == 66)
+
+        let topRight = AppBubbleManager.origin(for: .topRight, windowSize: windowSize, screenFrame: screen)
+        #expect(topRight?.x == 1104)
+        #expect(topRight?.y == 66)
+
+        let bottomLeft = AppBubbleManager.origin(for: .bottomLeft, windowSize: windowSize, screenFrame: screen)
+        #expect(bottomLeft?.x == 116)
+        #expect(bottomLeft?.y == 174)
+
+        let bottomRight = AppBubbleManager.origin(for: .bottomRight, windowSize: windowSize, screenFrame: screen)
+        #expect(bottomRight?.x == 1104)
+        #expect(bottomRight?.y == 174)
+
+        let center = AppBubbleManager.origin(for: .center, windowSize: windowSize, screenFrame: screen)
+        #expect(center?.x == 610)
+        #expect(center?.y == 120)
+    }
+
+    @Test
+    func virtualDisplayConfigurationDecodesLegacyJSONWithoutCornerSnapOrAudioEnabled() throws {
+        let legacyJSON = """
+        {
+            "width": 1080,
+            "height": 1920,
+            "dpi": 420,
+            "fps": 60,
+            "alwaysOnTop": true,
+            "borderless": false,
+            "windowWidth": 420,
+            "windowHeight": 760
+        }
+        """
+
+        let decoded = try JSONDecoder().decode(VirtualDisplayConfiguration.self, from: Data(legacyJSON.utf8))
+        #expect(decoded.width == 1080)
+        #expect(decoded.height == 1920)
+        #expect(decoded.cornerSnap == .free)
+        #expect(decoded.audioEnabled == false)
+
+        let modernJSON = """
+        {
+            "width": 1080,
+            "height": 1920,
+            "dpi": 420,
+            "fps": 60,
+            "alwaysOnTop": true,
+            "borderless": false,
+            "cornerSnap": "topRight",
+            "audioEnabled": true
+        }
+        """
+
+        let modernDecoded = try JSONDecoder().decode(VirtualDisplayConfiguration.self, from: Data(modernJSON.utf8))
+        #expect(modernDecoded.cornerSnap == .topRight)
+        #expect(modernDecoded.audioEnabled == true)
+    }
+
+    @Test
+    @MainActor
+    func appBubbleBuildArgumentsPassesAudioFlagsWhenAudioEnabled() {
+        let configWithAudio = VirtualDisplayConfiguration(
+            preset: .compact,
+            audioEnabled: true
+        )
+        let argsFromConfig = AppBubbleManager.buildBubbleArguments(
+            target: "10.147.15.231:5555",
+            packageName: "com.spotify.music",
+            displayName: "Spotify",
+            config: configWithAudio
+        )
+        #expect(argsFromConfig.contains("--audio-source=playback"))
+        #expect(argsFromConfig.contains("--audio-codec=opus"))
+        #expect(argsFromConfig.contains("--audio-buffer=100"))
+        #expect(!argsFromConfig.contains("--no-audio"))
+
+        let configWithoutAudio = VirtualDisplayConfiguration(preset: .compact, audioEnabled: false)
+        let argsFromParam = AppBubbleManager.buildBubbleArguments(
+            target: "10.147.15.231:5555",
+            packageName: "com.spotify.music",
+            displayName: "Spotify",
+            config: configWithoutAudio,
+            audioEnabled: true
+        )
+        #expect(argsFromParam.contains("--audio-source=playback"))
+        #expect(argsFromParam.contains("--audio-codec=opus"))
+        #expect(argsFromParam.contains("--audio-buffer=100"))
+        #expect(!argsFromParam.contains("--no-audio"))
     }
 
     @Test

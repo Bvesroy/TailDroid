@@ -160,6 +160,9 @@ public final class AppState: ObservableObject {
         self.hotkeyManager.onMacroTrigger = { [weak self] in
             self?.openContinuity(tab: "macros")
         }
+        self.hotkeyManager.onBubbleLauncherTrigger = { [weak self] in
+            self?.showBubbleLauncher()
+        }
 
         self.notificationMirrorService.onNotificationClicked = { [weak self] deviceID in
             Task { @MainActor [weak self] in
@@ -351,6 +354,10 @@ public final class AppState: ObservableObject {
         if let device = selectedDevice, selectedState.isConnected {
             Task { await refreshCallDirectory(for: device.id) }
         }
+    }
+
+    public func showBubbleLauncher() {
+        BubbleLauncherPanelController.shared.show(appState: self)
     }
 
     public func setDialerAlwaysOnTop(_ enabled: Bool) {

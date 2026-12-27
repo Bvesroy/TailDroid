@@ -35,6 +35,52 @@ public enum BubbleWindowPreset: String, Codable, Sendable, CaseIterable, Identif
     }
 }
 
+/// Corner/screen snap target for floating Android app bubble windows.
+public enum BubbleCornerSnap: String, Codable, Sendable, CaseIterable, Identifiable {
+    case free
+    case topLeft
+    case topRight
+    case bottomLeft
+    case bottomRight
+    case center
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .free:
+            return "Free"
+        case .topLeft:
+            return "Top Left"
+        case .topRight:
+            return "Top Right"
+        case .bottomLeft:
+            return "Bottom Left"
+        case .bottomRight:
+            return "Bottom Right"
+        case .center:
+            return "Center"
+        }
+    }
+
+    public var systemImage: String {
+        switch self {
+        case .free:
+            return "arrow.up.and.down.and.arrow.left.and.right"
+        case .topLeft:
+            return "rectangle.inset.topleft.filled"
+        case .topRight:
+            return "rectangle.inset.topright.filled"
+        case .bottomLeft:
+            return "rectangle.inset.bottomleft.filled"
+        case .bottomRight:
+            return "rectangle.inset.bottomright.filled"
+        case .center:
+            return "rectangle.center.inset.filled"
+        }
+    }
+}
+
 /// Configuration for a virtual display and its floating macOS bubble window.
 public struct VirtualDisplayConfiguration: Codable, Sendable, Equatable, Hashable {
     public var width: Int
@@ -47,6 +93,8 @@ public struct VirtualDisplayConfiguration: Codable, Sendable, Equatable, Hashabl
     public var windowY: Int?
     public var windowWidth: Int?
     public var windowHeight: Int?
+    public var cornerSnap: BubbleCornerSnap
+    public var audioEnabled: Bool
 
     public init(
         width: Int = 1080,
@@ -58,7 +106,9 @@ public struct VirtualDisplayConfiguration: Codable, Sendable, Equatable, Hashabl
         windowX: Int? = nil,
         windowY: Int? = nil,
         windowWidth: Int? = nil,
-        windowHeight: Int? = nil
+        windowHeight: Int? = nil,
+        cornerSnap: BubbleCornerSnap = .free,
+        audioEnabled: Bool = false
     ) {
         self.width = width
         self.height = height
@@ -70,9 +120,18 @@ public struct VirtualDisplayConfiguration: Codable, Sendable, Equatable, Hashabl
         self.windowY = windowY
         self.windowWidth = windowWidth
         self.windowHeight = windowHeight
+        self.cornerSnap = cornerSnap
+        self.audioEnabled = audioEnabled
     }
 
-    public init(preset: BubbleWindowPreset, fps: Int = 60, alwaysOnTop: Bool = true, borderless: Bool = false) {
+    public init(
+        preset: BubbleWindowPreset,
+        fps: Int = 60,
+        alwaysOnTop: Bool = true,
+        borderless: Bool = false,
+        cornerSnap: BubbleCornerSnap = .free,
+        audioEnabled: Bool = false
+    ) {
         let res = preset.resolution
         let win = preset.windowSize
         self.init(
@@ -83,8 +142,26 @@ public struct VirtualDisplayConfiguration: Codable, Sendable, Equatable, Hashabl
             alwaysOnTop: alwaysOnTop,
             borderless: borderless,
             windowWidth: win.width,
-            windowHeight: win.height
+            windowHeight: win.height,
+            cornerSnap: cornerSnap,
+            audioEnabled: audioEnabled
         )
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.width = try container.decode(Int.self, forKey: .width)
+        self.height = try container.decode(Int.self, forKey: .height)
+        self.dpi = try container.decode(Int.self, forKey: .dpi)
+        self.fps = try container.decode(Int.self, forKey: .fps)
+        self.alwaysOnTop = try container.decode(Bool.self, forKey: .alwaysOnTop)
+        self.borderless = try container.decode(Bool.self, forKey: .borderless)
+        self.windowX = try container.decodeIfPresent(Int.self, forKey: .windowX)
+        self.windowY = try container.decodeIfPresent(Int.self, forKey: .windowY)
+        self.windowWidth = try container.decodeIfPresent(Int.self, forKey: .windowWidth)
+        self.windowHeight = try container.decodeIfPresent(Int.self, forKey: .windowHeight)
+        self.cornerSnap = try container.decodeIfPresent(BubbleCornerSnap.self, forKey: .cornerSnap) ?? .free
+        self.audioEnabled = try container.decodeIfPresent(Bool.self, forKey: .audioEnabled) ?? false
     }
 }
 

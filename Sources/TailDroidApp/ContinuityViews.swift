@@ -152,15 +152,28 @@ public struct ContinuityView: View {
 
 // MARK: - AppBubblesView
 
+fileprivate enum AppFilter: String, CaseIterable, Identifiable {
+    case all = "All"
+    case favorites = "Favorites"
+    case running = "Running"
+
+    var id: String { rawValue }
+}
+
 @MainActor
 private final class AppBubblesViewState: ObservableObject {
     @Published var searchQuery: String = ""
     @Published var installedPackages: [String] = []
     @Published var isLoadingPackages: Bool = false
     @Published var selectedPreset: BubbleWindowPreset = .compact
+    @Published var cornerSnap: TailDroidCore.BubbleCornerSnap = .topRight
     @Published var fps: Int = 60
     @Published var alwaysOnTop: Bool = true
+    @Published var borderless: Bool = false
+    @Published var bubbleAudioEnabled: Bool = false
+    @Published var appFilter: AppFilter = .all
     @Published var manualPackageName: String = ""
+    @Published var isCustomPackageExpanded: Bool = false
 }
 
 public struct AppBubblesView: View {
@@ -180,6 +193,7 @@ public struct AppBubblesView: View {
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                favoritesDockCard
                 bubbleOptionsCard
                 installedAppsCard
                 activeSessionsCard
@@ -190,46 +204,188 @@ public struct AppBubblesView: View {
         }
     }
 
+    private var favoritesDockCard: some View {
+        let favorites = favoriteAppsForSelectedDevice
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Label("Favorites Dock", systemImage: "star.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.primary)
+                FeatureInfoBadge(text: "Pinned apps for 1-click bubble launch. A green dot indicates an active running bubble.")
+                Spacer()
+                Button {
+                    appState.showBubbleLauncher()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "command")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text("⌘⇧B Quick Launcher")
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .help("Open the floating Quick App Bubble Launcher (⌘⇧B)")
+            }
+
+            if favorites.isEmpty {
+                Text("Star any app below to pin it to your Favorites Dock for 1-click launch.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 4)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(favorites, id: \.packageName) { fav in
+                            favoriteDockTile(packageName: fav.packageName, displayName: fav.displayName)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+        }
+        .padding(11)
+        .modernCard()
+    }
+
+    private func favoriteDockTile(packageName: String, displayName: String) -> some View {
+        let info = ContinuityAppCatalog.friendlyInfo(for: packageName)
+        let runningSession = runningSession(for: packageName)
+        let isRunning = runningSession != nil
+
+        return VStack(spacing: 5) {
+            ZStack(alignment: .topTrailing) {
+                Button {
+                    Task {
+                        await launchBubble(packageName: packageName, displayName: displayName)
+                    }
+                } label: {
+                    ZStack(alignment: .bottomTrailing) {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [info.color.opacity(0.92), info.color.opacity(0.62)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                            .frame(width: 44, height: 44)
+                            .overlay(
+                                Image(systemName: info.icon)
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .foregroundStyle(.white)
+                            )
+                            .shadow(color: info.color.opacity(0.25), radius: 3, y: 1)
+
+                        if isRunning {
+                            Circle()
+                                .fill(Color.green)
+                                .frame(width: 10, height: 10)
+                                .overlay(
+                                    Circle()
+                                        .stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 1.5)
+                                )
+                                .offset(x: 2, y: 2)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .disabled(!isConnected || activeTarget == nil)
+                .help(isRunning ? "\(displayName) is running — click to focus or reuse" : "Launch \(displayName) bubble")
+
+                if let runningSession {
+                    Button {
+                        appState.appBubbleManager.closeBubble(sessionID: runningSession.id)
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.white, Color.black.opacity(0.65))
+                    }
+                    .buttonStyle(.plain)
+                    .offset(x: 4, y: -4)
+                    .help("Close \(displayName) bubble")
+                }
+            }
+
+            Text(displayName)
+                .font(.system(size: 10.5, weight: .medium))
+                .lineLimit(1)
+                .frame(width: 58)
+        }
+    }
+
     private var bubbleOptionsCard: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack {
-                Label("Bubble Window Options", systemImage: "macwindow")
+                Label("Bubble Controls", systemImage: "macwindow")
                     .font(.system(size: 12, weight: .semibold))
-                FeatureInfoBadge(text: "Choose a virtual display size preset (Compact, Wide, or Mini) for newly launched app bubbles.")
+                FeatureInfoBadge(text: "Configure virtual display preset, screen snap corner, frame rate, and window behavior for launched bubbles.")
                 Spacer()
                 Text("\(viewState.selectedPreset.windowSize.width)×\(viewState.selectedPreset.windowSize.height)")
                     .font(.system(size: 10.5, weight: .medium).monospacedDigit())
                     .foregroundStyle(.secondary)
             }
 
-            HStack(spacing: 4) {
-                ForEach(BubbleWindowPreset.allCases) { preset in
-                    let isSelected = viewState.selectedPreset == preset
-                    Button {
-                        viewState.selectedPreset = preset
-                    } label: {
-                        Text(presetLabel(preset))
-                            .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 5)
-                            .background(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(isSelected ? Color.accentColor : Color.clear)
-                            )
-                            .foregroundStyle(isSelected ? .white : .primary)
+            HStack(spacing: 8) {
+                HStack(spacing: 4) {
+                    ForEach(BubbleWindowPreset.allCases) { preset in
+                        let isSelected = viewState.selectedPreset == preset
+                        Button {
+                            viewState.selectedPreset = preset
+                        } label: {
+                            Text(presetLabel(preset))
+                                .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(isSelected ? Color.accentColor : Color.clear)
+                                )
+                                .foregroundStyle(isSelected ? .white : .primary)
+                        }
+                        .buttonStyle(.plain)
+                        .help(presetHelpText(preset))
                     }
-                    .buttonStyle(.plain)
-                    .help(presetHelpText(preset))
+                }
+                .padding(2)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.primary.opacity(0.06))
+                )
+
+                HStack(spacing: 4) {
+                    Menu {
+                        ForEach(TailDroidCore.BubbleCornerSnap.allCases) { snap in
+                            Button {
+                                viewState.cornerSnap = snap
+                            } label: {
+                                HStack {
+                                    Text(snap.displayName)
+                                    if viewState.cornerSnap == snap {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: viewState.cornerSnap.systemImage)
+                                .font(.system(size: 10.5))
+                            Text(viewState.cornerSnap.displayName)
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                    }
+                    .menuStyle(.borderedButton)
+                    .controlSize(.small)
+                    .fixedSize()
+                    .help("Choose which screen corner new bubble windows snap to")
+                    FeatureInfoBadge(text: "Snaps newly launched bubble windows to a screen corner, center, or free placement.")
                 }
             }
-            .padding(2)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.primary.opacity(0.06))
-            )
 
             HStack(spacing: 12) {
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     Text("FPS")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary)
@@ -241,19 +397,37 @@ public struct AppBubblesView: View {
                     }
                     .labelsHidden()
                     .pickerStyle(.segmented)
-                    .frame(width: 190)
+                    .frame(width: 168)
                     .help("Target frame rate (30–120 FPS) for the bubble virtual display")
                 }
 
                 Spacer()
 
-                HStack(spacing: 5) {
+                HStack(spacing: 4) {
                     Toggle("Always on Top", isOn: $viewState.alwaysOnTop)
                         .toggleStyle(.switch)
                         .controlSize(.mini)
                         .font(.system(size: 11))
                         .help("Keep launched app bubble windows floating above other Mac windows")
                     FeatureInfoBadge(text: "Keeps the app bubble window floating above other Mac windows.")
+                }
+
+                HStack(spacing: 4) {
+                    Toggle("Borderless PiP", isOn: $viewState.borderless)
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
+                        .font(.system(size: 11))
+                        .help("Hide the macOS window titlebar for a sleek Picture-in-Picture bubble")
+                    FeatureInfoBadge(text: "Launches the bubble without a macOS titlebar for compact Picture-in-Picture mode.")
+                }
+
+                HStack(spacing: 4) {
+                    Toggle("Audio", isOn: $viewState.bubbleAudioEnabled)
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
+                        .font(.system(size: 11))
+                        .help("Forward audio from this app bubble to your Mac")
+                    FeatureInfoBadge(text: "Enables audio streaming for newly launched app bubbles.")
                 }
             }
         }
@@ -262,11 +436,11 @@ public struct AppBubblesView: View {
     }
 
     private var installedAppsCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 9) {
             HStack {
                 Label("Installed Apps", systemImage: "square.grid.2x2")
                     .font(.system(size: 12, weight: .semibold))
-                FeatureInfoBadge(text: "Star apps to pin them to the top. Launch Bubble opens an app in its own virtual display window.")
+                FeatureInfoBadge(text: "Star apps to pin them to the Favorites Dock. Click Launch to open an app in its own virtual display window.")
                 Spacer()
                 Button {
                     Task { await reloadPackages() }
@@ -286,36 +460,60 @@ public struct AppBubblesView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(!isConnected || viewState.isLoadingPackages)
+                .help("Reload installed Android packages from the connected device")
             }
 
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                TextField("Search apps or package names...", text: $viewState.searchQuery)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 11.5))
-                if !viewState.searchQuery.isEmpty {
-                    Button {
-                        viewState.searchQuery = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                HStack(spacing: 4) {
+                    ForEach(AppFilter.allCases) { filter in
+                        let isSelected = viewState.appFilter == filter
+                        Button {
+                            viewState.appFilter = filter
+                        } label: {
+                            Text(filter.rawValue)
+                                .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(
+                                    Capsule()
+                                        .fill(isSelected ? Color.accentColor : Color.primary.opacity(0.06))
+                                )
+                                .foregroundStyle(isSelected ? .white : .primary)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Filter installed apps by \(filter.rawValue.lowercased())")
                     }
-                    .buttonStyle(.plain)
                 }
+
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    TextField("Search apps or package names...", text: $viewState.searchQuery)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 11.5))
+                    if !viewState.searchQuery.isEmpty {
+                        Button {
+                            viewState.searchQuery = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Color.primary.opacity(0.05))
+                )
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Color.primary.opacity(0.05))
-            )
 
             if filteredPackages.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(viewState.isLoadingPackages ? "Loading installed packages..." : "No matching installed packages.")
+                    Text(emptyFilterMessage)
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
@@ -323,102 +521,150 @@ public struct AppBubblesView: View {
                 .padding(.vertical, 6)
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 5) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 155), spacing: 8)], spacing: 8) {
                         ForEach(filteredPackages.prefix(80), id: \.self) { package in
-                            installedAppRow(package: package)
+                            installedAppCard(package: package)
                         }
                     }
+                    .padding(.vertical, 2)
                 }
-                .frame(maxHeight: 220)
+                .frame(maxHeight: 240)
             }
 
             Divider()
 
-            HStack(spacing: 6) {
-                TextField("Launch by package (e.g. com.whatsapp)", text: $viewState.manualPackageName)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 11, design: .monospaced))
-                Button("Launch Bubble") {
-                    let pkg = viewState.manualPackageName.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !pkg.isEmpty else { return }
-                    let info = ContinuityAppCatalog.friendlyInfo(for: pkg)
-                    Task {
-                        await launchBubble(packageName: pkg, displayName: info.name)
+            DisclosureGroup("Custom Package…", isExpanded: $viewState.isCustomPackageExpanded) {
+                HStack(spacing: 6) {
+                    TextField("Launch by package (e.g. com.whatsapp)", text: $viewState.manualPackageName)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 11, design: .monospaced))
+                    Button("Launch Bubble") {
+                        let pkg = viewState.manualPackageName.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !pkg.isEmpty else { return }
+                        let info = ContinuityAppCatalog.friendlyInfo(for: pkg)
+                        Task {
+                            await launchBubble(packageName: pkg, displayName: info.name)
+                        }
                     }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(!isConnected || activeTarget == nil || viewState.manualPackageName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .help("Open this package in its own virtual display bubble window")
+                    FeatureInfoBadge(text: "Launches the entered Android package in an isolated virtual display window.")
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .disabled(!isConnected || activeTarget == nil || viewState.manualPackageName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .help("Open this package in its own virtual display bubble window")
-                FeatureInfoBadge(text: "Launches the entered Android package in an isolated virtual display window.")
+                .padding(.top, 6)
             }
+            .font(.system(size: 11.5, weight: .medium))
         }
         .padding(11)
         .modernCard()
     }
 
-    private func installedAppRow(package: String) -> some View {
+    private func installedAppCard(package: String) -> some View {
         let info = ContinuityAppCatalog.friendlyInfo(for: package)
         let isFav = isFavorite(packageName: package)
+        let isRunning = runningSession(for: package) != nil
 
-        return HStack(spacing: 8) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(info.color.opacity(0.14))
-                    .frame(width: 26, height: 26)
-                Image(systemName: info.icon)
-                    .font(.system(size: 12))
-                    .foregroundStyle(info.color)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(info.color.opacity(0.16))
+                        .frame(width: 30, height: 30)
+                    Image(systemName: info.icon)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(info.color)
+                }
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(info.name)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .lineLimit(1)
+                    Text(package)
+                        .font(.system(size: 9.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+
+                Spacer(minLength: 2)
+
+                Button {
+                    toggleFavorite(packageName: package, displayName: info.name)
+                } label: {
+                    Image(systemName: isFav ? "star.fill" : "star")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(isFav ? .yellow : .secondary)
+                }
+                .buttonStyle(.plain)
+                .help(isFav ? "Remove from Favorites" : "Favorite App")
+                .disabled(selectedDevice == nil)
             }
 
-            VStack(alignment: .leading, spacing: 1) {
-                Text(info.name)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .lineLimit(1)
-                Text(package)
-                    .font(.system(size: 9.5, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-
-            Spacer()
-
-            Button {
-                toggleFavorite(packageName: package, displayName: info.name)
-            } label: {
-                Image(systemName: isFav ? "star.fill" : "star")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(isFav ? .yellow : .secondary)
-            }
-            .buttonStyle(.plain)
-            .help(isFav ? "Remove from Favorites" : "Favorite App")
-            .disabled(selectedDevice == nil)
-
-            Button("Launch Bubble") {
-                Task {
-                    await launchBubble(packageName: package, displayName: info.name)
+            HStack {
+                Spacer()
+                if isRunning {
+                    Button {
+                        Task {
+                            await launchBubble(packageName: package, displayName: info.name)
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(Color.green)
+                                .frame(width: 6, height: 6)
+                            Text("Running")
+                                .font(.system(size: 10.5, weight: .semibold))
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .background(Capsule().fill(Color.green.opacity(0.14)))
+                        .foregroundStyle(.green)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!isConnected || activeTarget == nil)
+                    .help("\(info.name) bubble is running")
+                } else {
+                    Button("Launch") {
+                        Task {
+                            await launchBubble(packageName: package, displayName: info.name)
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .disabled(!isConnected || activeTarget == nil)
+                    .help("Open \(info.name) in its own virtual display bubble window")
                 }
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .disabled(!isConnected || activeTarget == nil)
-            .help("Open \(info.name) in its own virtual display bubble window")
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
+        .padding(9)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(Color.primary.opacity(0.035))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(isRunning ? Color.green.opacity(0.35) : Color.primary.opacity(0.06), lineWidth: 1)
         )
     }
 
     private var activeSessionsCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let hasUnsupportedSession = appState.appBubbleManager.sessions.contains { $0.state == .unsupported }
+
+        return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Label("Active Sessions", systemImage: "rectangle.stack")
                     .font(.system(size: 12, weight: .semibold))
                 FeatureInfoBadge(text: "Close ends the virtual display session; Reopen relaunches it with its saved window configuration.")
                 Spacer()
+                if hasUnsupportedSession, let device = selectedDevice {
+                    Button("Open Main Screen") {
+                        Task { await appState.openScreen(deviceID: device.id) }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .help("Open the full Android main screen mirror as a fallback")
+                }
                 Button("Refresh States") {
                     appState.appBubbleManager.refreshSessionStates()
                 }
@@ -480,9 +726,20 @@ public struct AppBubblesView: View {
             }
 
             if let errorMessage = session.errorMessage, !errorMessage.isEmpty {
-                Text(errorMessage)
-                    .font(.system(size: 10))
-                    .foregroundStyle(session.state == .unsupported ? .orange : .red)
+                HStack(spacing: 8) {
+                    Text(errorMessage)
+                        .font(.system(size: 10))
+                        .foregroundStyle(session.state == .unsupported ? .orange : .red)
+                    if session.state == .unsupported, let device = selectedDevice {
+                        Spacer()
+                        Button("Open Main Screen") {
+                            Task { await appState.openScreen(deviceID: device.id) }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .help("Mirror the main Android screen instead of a virtual display")
+                    }
+                }
             }
         }
         .padding(8)
@@ -510,9 +767,48 @@ public struct AppBubblesView: View {
             .foregroundStyle(color)
     }
 
+    private var emptyFilterMessage: String {
+        if viewState.isLoadingPackages {
+            return "Loading installed packages..."
+        }
+        switch viewState.appFilter {
+        case .all:
+            return "No matching installed packages."
+        case .favorites:
+            return "No matching favorite apps."
+        case .running:
+            return "No matching running app bubbles."
+        }
+    }
+
+    private var favoriteAppsForSelectedDevice: [(packageName: String, displayName: String)] {
+        guard let deviceID = selectedDevice?.id else { return [] }
+        let prefix = "\(deviceID.uuidString)|"
+        return appState.appBubbleManager.savedPreferences
+            .filter { $0.key.hasPrefix(prefix) && $0.value.isFavorite }
+            .map { (packageName: $0.value.packageName, displayName: $0.value.displayName) }
+            .sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
+    }
+
+    private func runningSession(for packageName: String) -> FloatingAppSession? {
+        guard let deviceID = selectedDevice?.id else { return nil }
+        return appState.appBubbleManager.sessions.first {
+            $0.deviceID == deviceID && $0.packageName == packageName && ($0.state == .running || $0.state == .starting)
+        }
+    }
+
     private var filteredPackages: [String] {
         let query = viewState.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let base = viewState.installedPackages.filter { pkg in
+            switch viewState.appFilter {
+            case .all:
+                break
+            case .favorites:
+                if !isFavorite(packageName: pkg) { return false }
+            case .running:
+                if runningSession(for: pkg) == nil { return false }
+            }
+
             guard !query.isEmpty else { return true }
             let info = ContinuityAppCatalog.friendlyInfo(for: pkg)
             return pkg.lowercased().contains(query) || info.name.lowercased().contains(query)
@@ -548,7 +844,10 @@ public struct AppBubblesView: View {
         let config = VirtualDisplayConfiguration(
             preset: viewState.selectedPreset,
             fps: viewState.fps,
-            alwaysOnTop: viewState.alwaysOnTop
+            alwaysOnTop: viewState.alwaysOnTop,
+            borderless: viewState.borderless,
+            cornerSnap: viewState.cornerSnap,
+            audioEnabled: viewState.bubbleAudioEnabled
         )
         let pref = AppBubblePreferences(
             packageName: packageName,
@@ -563,7 +862,8 @@ public struct AppBubblesView: View {
             target: target,
             packageName: packageName,
             displayName: displayName,
-            configuration: config
+            configuration: config,
+            screenFrame: NSScreen.main?.visibleFrame
         )
     }
 

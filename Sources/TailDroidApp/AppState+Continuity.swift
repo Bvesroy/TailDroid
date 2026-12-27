@@ -31,7 +31,8 @@ extension AppState {
             target: active.target,
             packageName: packageName,
             displayName: displayName,
-            configuration: configuration
+            configuration: configuration,
+            screenFrame: NSScreen.main?.visibleFrame
         )
 
         if session.state == .running {
@@ -45,6 +46,12 @@ extension AppState {
         clearFeedback()
         appBubbleManager.closeBubble(sessionID: sessionID)
         statusMessage = "Closed app bubble."
+    }
+
+    public func closeAllAppBubbles() {
+        clearFeedback()
+        appBubbleManager.closeAllBubbles(for: selectedDevice?.id)
+        statusMessage = "Closed all app bubbles."
     }
 
     public func reopenAppBubble(sessionID: UUID) async {

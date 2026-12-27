@@ -26,17 +26,20 @@ public final class GlobalHotkeyManager: ObservableObject {
         HotkeyBinding(id: GlobalHotkeyManager.dialerHotKeyID, keyCode: UInt32(kVK_ANSI_C), modifiers: UInt32(cmdKey | shiftKey), label: "⌘⇧C"),
         HotkeyBinding(id: GlobalHotkeyManager.handoffHotKeyID, keyCode: UInt32(kVK_ANSI_L), modifiers: UInt32(cmdKey | shiftKey), label: "⌘⇧L"),
         HotkeyBinding(id: GlobalHotkeyManager.macroHotKeyID, keyCode: UInt32(kVK_ANSI_M), modifiers: UInt32(cmdKey | shiftKey), label: "⌘⇧M"),
+        HotkeyBinding(id: GlobalHotkeyManager.bubbleHotKeyID, keyCode: UInt32(kVK_ANSI_B), modifiers: UInt32(cmdKey | shiftKey), label: "⌘⇧B"),
     ]
 
     public var onTrigger: (@MainActor () -> Void)?
     public var onDialerTrigger: (@MainActor () -> Void)?
     public var onHandoffTrigger: (@MainActor () -> Void)?
     public var onMacroTrigger: (@MainActor () -> Void)?
+    public var onBubbleLauncherTrigger: (@MainActor () -> Void)?
 
     nonisolated(unsafe) private var hotKeyRef: EventHotKeyRef?
     nonisolated(unsafe) private var dialerHotKeyRef: EventHotKeyRef?
     nonisolated(unsafe) private var handoffHotKeyRef: EventHotKeyRef?
     nonisolated(unsafe) private var macroHotKeyRef: EventHotKeyRef?
+    nonisolated(unsafe) private var bubbleHotKeyRef: EventHotKeyRef?
     nonisolated(unsafe) private var eventHandlerRef: EventHandlerRef?
 
     private nonisolated static let hotKeySignature: OSType = 0x5444_5244 // "TDRD"
@@ -44,17 +47,20 @@ public final class GlobalHotkeyManager: ObservableObject {
     private nonisolated static let dialerHotKeyID: UInt32 = 2
     private nonisolated static let handoffHotKeyID: UInt32 = 3
     private nonisolated static let macroHotKeyID: UInt32 = 4
+    private nonisolated static let bubbleHotKeyID: UInt32 = 5
 
     public init(
         onTrigger: (@MainActor () -> Void)? = nil,
         onDialerTrigger: (@MainActor () -> Void)? = nil,
         onHandoffTrigger: (@MainActor () -> Void)? = nil,
-        onMacroTrigger: (@MainActor () -> Void)? = nil
+        onMacroTrigger: (@MainActor () -> Void)? = nil,
+        onBubbleLauncherTrigger: (@MainActor () -> Void)? = nil
     ) {
         self.onTrigger = onTrigger
         self.onDialerTrigger = onDialerTrigger
         self.onHandoffTrigger = onHandoffTrigger
         self.onMacroTrigger = onMacroTrigger
+        self.onBubbleLauncherTrigger = onBubbleLauncherTrigger
     }
 
     deinit {
@@ -69,6 +75,9 @@ public final class GlobalHotkeyManager: ObservableObject {
         }
         if let macroHotKeyRef {
             UnregisterEventHotKey(macroHotKeyRef)
+        }
+        if let bubbleHotKeyRef {
+            UnregisterEventHotKey(bubbleHotKeyRef)
         }
         if let eventHandlerRef {
             RemoveEventHandler(eventHandlerRef)
@@ -179,11 +188,24 @@ public final class GlobalHotkeyManager: ObservableObject {
             &registeredMacro
         )
 
+        let bubbleBinding = binding(for: Self.bubbleHotKeyID, defaultKeyCode: UInt32(kVK_ANSI_B))
+        let bubbleID = EventHotKeyID(signature: Self.hotKeySignature, id: Self.bubbleHotKeyID)
+        var registeredBubble: EventHotKeyRef?
+        _ = RegisterEventHotKey(
+            bubbleBinding.keyCode,
+            bubbleBinding.modifiers,
+            bubbleID,
+            GetApplicationEventTarget(),
+            0,
+            &registeredBubble
+        )
+
         self.eventHandlerRef = installedHandler
         self.hotKeyRef = registeredScreen
         self.dialerHotKeyRef = registeredDialer
         self.handoffHotKeyRef = registeredHandoff
         self.macroHotKeyRef = registeredMacro
+        self.bubbleHotKeyRef = registeredBubble
         self.isRegistered = true
         return true
     }
@@ -212,6 +234,10 @@ public final class GlobalHotkeyManager: ObservableObject {
         if let macroHotKeyRef {
             UnregisterEventHotKey(macroHotKeyRef)
             self.macroHotKeyRef = nil
+        }
+        if let bubbleHotKeyRef {
+            UnregisterEventHotKey(bubbleHotKeyRef)
+            self.bubbleHotKeyRef = nil
         }
         if let eventHandlerRef {
             RemoveEventHandler(eventHandlerRef)
@@ -250,6 +276,8 @@ public final class GlobalHotkeyManager: ObservableObject {
                 manager.onHandoffTrigger?()
             case GlobalHotkeyManager.macroHotKeyID:
                 manager.onMacroTrigger?()
+            case GlobalHotkeyManager.bubbleHotKeyID:
+                manager.onBubbleLauncherTrigger?()
             default:
                 manager.onTrigger?()
             }

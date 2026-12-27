@@ -58,6 +58,7 @@ struct MenuBarView: View {
                         incomingCallBanner(caller: caller, deviceID: device.id)
                     }
                     heroDeviceCard(device)
+                    activeBubblesStrip(for: device)
                     tabSelector
                     ScrollView(.vertical, showsIndicators: true) {
                         tabContent(for: device)
@@ -257,6 +258,94 @@ struct MenuBarView: View {
                 }
                 .buttonStyle(.plain)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func activeBubblesStrip(for device: PairedDevice) -> some View {
+        let runningBubbles = appState.appBubbleManager.sessions.filter {
+            $0.deviceID == device.id && $0.state == .running
+        }
+
+        if !runningBubbles.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(Color.green)
+                            .frame(width: 6, height: 6)
+                        Text("Active Bubbles")
+                            .font(.system(size: 11, weight: .semibold))
+                        FeatureInfoBadge(
+                            text: "Currently running floating app bubble windows for this device.",
+                            size: 9
+                        )
+                    }
+
+                    Spacer()
+
+                    HStack(spacing: 3) {
+                        Button {
+                            appState.showBubbleLauncher()
+                        } label: {
+                            Text("⌘⇧B")
+                                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .help("Open Quick App Bubble Launcher (⌘⇧B)")
+                        FeatureInfoBadge(
+                            text: "Opens the floating Quick App Bubble Launcher (⌘⇧B).",
+                            size: 8.5
+                        )
+                    }
+
+                    HStack(spacing: 3) {
+                        Button("Close All") {
+                            appState.appBubbleManager.closeAllBubbles(for: device.id)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .help("Close all running app bubbles for \(device.name)")
+                        FeatureInfoBadge(
+                            text: "Terminates all active app bubble sessions for this device.",
+                            size: 8.5
+                        )
+                    }
+                }
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(runningBubbles) { session in
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(Color.green)
+                                    .frame(width: 6, height: 6)
+                                Text(session.displayName)
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .lineLimit(1)
+                                Button {
+                                    appState.appBubbleManager.closeBubble(sessionID: session.id)
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 8.5, weight: .bold))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                                .help("Close \(session.displayName) bubble")
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(
+                                Capsule()
+                                    .fill(Color.primary.opacity(0.06))
+                            )
+                        }
+                    }
+                }
+            }
+            .padding(9)
+            .modernCard()
         }
     }
 
