@@ -933,23 +933,22 @@ public struct ADBClient: ADBServicing, Sendable {
         let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
-        // Check Binder Parcel status word: `Result: Parcel(00000000 ...` means EX_NONE (success).
+        // Check Binder Parcel status word: `00000000` means EX_NONE (success).
+        // Handle both `Result: Parcel(00000000 ...)` and multi-line `Result: Parcel(\n0x00000000: fffffffd ...)`.
         if let parcelRange = trimmed.range(of: "Result: Parcel(") {
-            let afterPrefix = trimmed[parcelRange.upperBound...].trimmingCharacters(in: .whitespaces)
-            let firstWord = String(afterPrefix.prefix(while: { $0.isHexDigit }))
-            if !firstWord.isEmpty && firstWord != "00000000" {
-                return nil
+            let afterPrefix = trimmed[parcelRange.upperBound...]
+            let tokens = afterPrefix.split(whereSeparator: \.isWhitespace).map(String.init)
+            if let first = tokens.first {
+                let statusWord: String
+                if first.hasSuffix(":"), tokens.count > 1 {
+                    statusWord = String(tokens[1].prefix(while: { $0.isHexDigit }))
+                } else {
+                    statusWord = String(first.prefix(while: { $0.isHexDigit }))
+                }
+                if !statusWord.isEmpty && statusWord != "00000000" {
+                    return nil
+                }
             }
-        }
-
-        let lower = trimmed.lowercased()
-        if lower.contains("ensurewithinmemorylimit")
-            || lower.contains("above allowed limit")
-            || lower.contains("securityexception")
-            || lower.contains("transactiontoolarge")
-            || lower.contains("parcel.java:")
-            || lower.contains("clipdata.java:") {
-            return nil
         }
 
         var collected = ""
@@ -966,7 +965,19 @@ public struct ADBClient: ADBServicing, Sendable {
         let cleaned = collected
             .replacingOccurrences(of: ".", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return cleaned.isEmpty ? nil : cleaned
+        let cleanedLower = cleaned.lowercased()
+        if cleaned.isEmpty
+            || cleanedLower.contains("ensurewithinmemorylimit")
+            || cleanedLower.contains("above allowed limit")
+            || cleanedLower.contains("allocation of size")
+            || cleanedLower.contains("parceljava:")
+            || cleanedLower.contains("clipdatajava:")
+            || cleanedLower.contains("clipboardservicejava:")
+            || cleanedLower.contains("securityexception")
+            || cleanedLower.contains("transactiontoolarge") {
+            return nil
+        }
+        return cleaned
     }
 
     private static func extractTokenValue(prefix: String, in line: String) -> String? {

@@ -126,24 +126,34 @@ struct PowerFeaturesTests {
 
     @Test
     func adbClientParseServiceCallParcelRejectsErrorParcelsAndExtractsValidClipboard() {
-        let errorParcel = """
-        Result: Parcel(fffffffc 00000000 00000048 006f0041   '....H.Ao'
-          0x00000010: 006c006c 0063006f 00740061 006f0069   'llocatio'
-          0x00000020: 0020006e 0066006f 00730020 007a0069   'n of siz'
-          0x00000030: 00200065 00320037 00390030 00350030   'e 720905'
-          0x00000040: 00200037 00730069 00610020 006f0062   '7 is abo'
-          0x00000050: 00650076 00610020 006c006c 0077006f   've allow'
-          0x00000060: 00640065 006c0020 006d0069 00740069   'ed limit'
-          0x00000070: 00610074 00610020 0064006e 006f0072   'at andro'
-          0x00000080: 00640069 006f002e 002e0073 00610050   'id.os.Pa'
-          0x00000090: 00630072 006c0065 0065002e 0073006e   'rcel.ens'
+        let multilineErrorParcel = """
+        Result: Parcel(\t
+        0x00000000: fffffffd 00000008 006f004e 00690020 '........N.o. .i.'
+        0x00000010: 00650074 0073006d 00000000 000003a4 't.e.m.s.........'
         )
         """
-        #expect(ADBClient.parseServiceCallParcelString(errorParcel) == nil)
+        #expect(ADBClient.parseServiceCallParcelString(multilineErrorParcel) == nil)
+
+        let memoryLimitParcel = """
+        Result: Parcel(\t
+        0x00000000: fffffffc 00000000 00000048 006f0041 '........A.l.l.o.'
+        0x00000010: 006c006c 0063006f 00740061 006f0069 'c.a.t.i.o.n. .o.'
+        0x00000020: 0020006e 0066006f 00730020 007a0069 'f. .s.i.z.e. .7.'
+        0x00000030: 00200065 00320037 00390030 00350030 '2.0.9.0.5.7. .i.'
+        0x00000040: 00200037 00730069 00610020 006f0062 's. .a.b.o.v.e. .'
+        0x00000050: 00650076 00610020 006c006c 0077006f 'a.l.l.o.w.e.d. .'
+        0x00000060: 00640065 006c0020 006d0069 00740069 'l.i.m.i.t.?.a.t.'
+        0x00000070: 00610074 00610020 0064006e 006f0072 ' .a.n.d.r.o.i.d.'
+        0x00000080: 00640069 006f002e 002e0073 00610050 '..o.s...P.a.r.c.'
+        0x00000090: 00630072 006c0065 0065002e 0073006e 'e.l...e.n.s.u.r.'
+        )
+        """
+        #expect(ADBClient.parseServiceCallParcelString(memoryLimitParcel) == nil)
 
         let validParcel = """
-        Result: Parcel(00000000 00000001 00000005 00480069   '......Hi'
-          0x00000010: 00210000                               '!..'
+        Result: Parcel(
+        0x00000000: 00000000 00000001 00000005 00480069 '..............Hi'
+        0x00000010: 00210000                            '!...............'
         )
         """
         #expect(ADBClient.parseServiceCallParcelString(validParcel) == "Hi!")
