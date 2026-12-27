@@ -158,6 +158,66 @@ extension ADBClient {
         return Self.parseFocusedWindow(from: result.stdout)
     }
 
+    /// Returns `true` when `dumpsys window` reports an active keyguard or lockscreen.
+    public func isDeviceLocked(target: String) async throws -> Bool {
+        let result = try await runADB([
+            "-s", target, "shell",
+            "dumpsys window | grep -E 'mDreamingLockscreen|mShowingLockscreen|isStatusBarKeyguard|mKeyguardShowing'"
+        ])
+
+        // `grep -E` exits with status 1 when no lines match; treat that as unlocked.
+        if !result.succeeded {
+            if result.exitCode == 1 && result.stderr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return false
+            }
+            throw mappedADBError(
+                target: target,
+                command: "shell dumpsys window",
+                result: result
+            )
+        }
+
+        return Self.parseKeyguardLocked(from: result.stdout)
+    }
+
+    /// Wakes the device, dismisses the lockscreen swipe guard, types a one-time PIN, and submits it.
+    public func unlockWithOneTimePIN(target: String, pin: String) async throws {
+        let trimmedPIN = pin.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedPIN.isEmpty,
+              trimmedPIN.unicodeScalars.allSatisfy({ $0.value >= 0x20 && $0.value <= 0x7E }) else {
+            throw TailDroidError.invalidInput(
+                field: "pin",
+                reason: "PIN must be non-empty printable ASCII without control characters."
+            )
+        }
+
+        try await setPhysicalScreenPower(target: target, on: true)
+        try await Task.sleep(nanoseconds: 250_000_000)
+        try await swipe(target: target, x1: 540, y1: 1800, x2: 540, y2: 600, durationMs: 250)
+        try await Task.sleep(nanoseconds: 350_000_000)
+        try await inputText(target: target, text: trimmedPIN)
+        try await Task.sleep(nanoseconds: 150_000_000)
+        try await sendRawKeyEvent(target: target, keyCode: 66)
+    }
+
+    /// Wakes (`KEYCODE_WAKEUP`) or sleeps (`KEYCODE_SLEEP`) the physical device screen.
+    public func setPhysicalScreenPower(target: String, on: Bool) async throws {
+        try await sendRawKeyEvent(target: target, keyCode: on ? 224 : 223)
+    }
+
+    private func sendRawKeyEvent(target: String, keyCode: Int) async throws {
+        let result = try await runADB([
+            "-s", target, "shell", "input", "keyevent", "\(keyCode)"
+        ])
+        if !result.succeeded {
+            throw mappedADBError(
+                target: target,
+                command: "shell input keyevent \(keyCode)",
+                result: result
+            )
+        }
+    }
+
     // MARK: - Hotspot & Tethering
 
     /// Probes the target device's Wi-Fi hotspot capability and current state safely.
@@ -283,6 +343,24 @@ extension ADBClient {
         }
 
         return String(String.UnicodeScalarView(scalars))
+    }
+
+    /// Returns `true` when `dumpsys window` output indicates an active lockscreen or keyguard.
+    public static func parseKeyguardLocked(from output: String) -> Bool {
+        let lockedIndicators = [
+            "mdreaminglockscreen=true",
+            "mshowinglockscreen=true",
+            "isstatusbarkeyguard=true",
+            "mkeyguardshowing=true",
+            "showing=true"
+        ]
+
+        return output
+            .components(separatedBy: .newlines)
+            .contains { rawLine in
+                let line = rawLine.lowercased()
+                return lockedIndicators.contains { line.contains($0) }
+            }
     }
 
     /// Extracts the focused component or window identifier from `dumpsys window` output.

@@ -43,6 +43,8 @@ public final class AppState: ObservableObject {
 
     @Published public var selectedDeviceID: UUID?
     @Published public var recoveryDeviceID: UUID?
+    @Published public var lockedScreenDeviceID: UUID?
+    @Published public var isWaitingForUnlockToDarken: Bool = false
     @Published public var isLaunchAgentInstalled: Bool = false
     @Published public var isLaunchAgentRunning: Bool = false
     @Published public var isGlobalHotkeyEnabled: Bool = true
@@ -81,6 +83,7 @@ public final class AppState: ObservableObject {
     nonisolated(unsafe) private var callPollingTask: Task<Void, Never>?
     nonisolated(unsafe) private var googleSyncTask: Task<Void, Never>?
     nonisolated(unsafe) private var clipboardSyncTask: Task<Void, Never>?
+    nonisolated(unsafe) private var unlockWatchTask: Task<Void, Never>?
     private var lastSyncedClipboardText: String = ""
     private var lastPasteboardChangeCount: Int = NSPasteboard.general.changeCount
     private var preCallPreferencesByDevice: [UUID: DisplayPreferences] = [:]
@@ -259,6 +262,7 @@ public final class AppState: ObservableObject {
         callPollingTask?.cancel()
         googleSyncTask?.cancel()
         clipboardSyncTask?.cancel()
+        unlockWatchTask?.cancel()
     }
 
     // MARK: - Derived State
@@ -1106,9 +1110,94 @@ public final class AppState: ObservableObject {
             }
             await connectionManager.updatePreferences(deviceID: deviceID, preferences: restored)
         }
+        if let device = devices.first(where: { $0.id == deviceID }),
+           device.preferences.turnScreenOff == true,
+           device.preferences.streamMode == .mirror,
+           let target = connectionManager.states[deviceID]?.activeTarget ?? selectedState.activeTarget {
+            if (try? await adbClient.isDeviceLocked(target: target)) == true {
+                try? await adbClient.setPhysicalScreenPower(target: target, on: true)
+                var tempPrefs = device.preferences
+                tempPrefs.turnScreenOff = false
+                do {
+                    _ = try await scrcpyManager.launch(target: target, preferences: tempPrefs, recordURL: nil)
+                } catch {
+                    errorMessage = error.localizedDescription
+                    return
+                }
+                lockedScreenDeviceID = deviceID
+                isWaitingForUnlockToDarken = true
+                statusMessage = "Phone is locked — unlock once, then Screen Off will engage automatically."
+                unlockWatchTask?.cancel()
+                unlockWatchTask = Task { [weak self] in
+                    guard let self else { return }
+                    for _ in 0..<60 {
+                        try? await Task.sleep(nanoseconds: 1_500_000_000)
+                        if Task.isCancelled { return }
+                        if (try? await self.adbClient.isDeviceLocked(target: target)) == false {
+                            self.lockedScreenDeviceID = nil
+                            self.isWaitingForUnlockToDarken = false
+                            await self.scrcpyManager.stop(for: target)
+                            try? await self.connectionManager.openScreen(deviceID: deviceID, recordURL: nil)
+                            self.statusMessage = "Unlocked — Screen Off engaged."
+                            return
+                        }
+                    }
+                    self.isWaitingForUnlockToDarken = false
+                }
+                return
+            }
+        }
         do {
             try await connectionManager.openScreen(deviceID: deviceID, recordURL: nil)
             statusMessage = "Opened phone screen."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func submitOneTimeUnlockPIN(deviceID: UUID, pin: String) async {
+        clearFeedback()
+        guard let target = connectionManager.states[deviceID]?.activeTarget else {
+            errorMessage = "Device is not connected."
+            return
+        }
+        isPerformingAction = true
+        defer { isPerformingAction = false }
+        do {
+            try await adbClient.unlockWithOneTimePIN(target: target, pin: pin)
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            let stillLocked = (try? await adbClient.isDeviceLocked(target: target)) ?? true
+            if !stillLocked {
+                unlockWatchTask?.cancel()
+                unlockWatchTask = nil
+                lockedScreenDeviceID = nil
+                isWaitingForUnlockToDarken = false
+                if devices.first(where: { $0.id == deviceID })?.preferences.turnScreenOff == true {
+                    await scrcpyManager.stop(for: target)
+                    try? await connectionManager.openScreen(deviceID: deviceID, recordURL: nil)
+                    statusMessage = "Unlocked — Screen Off engaged."
+                } else {
+                    statusMessage = "Device unlocked."
+                }
+            } else {
+                errorMessage = "Unlock did not succeed — check PIN and try again."
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func togglePhysicalScreenPower(for deviceID: UUID, on: Bool) async {
+        clearFeedback()
+        guard let target = connectionManager.states[deviceID]?.activeTarget else {
+            errorMessage = "Device is not connected."
+            return
+        }
+        isPerformingAction = true
+        defer { isPerformingAction = false }
+        do {
+            try await adbClient.setPhysicalScreenPower(target: target, on: on)
+            statusMessage = on ? "Phone screen woken." : "Phone screen turned off."
         } catch {
             errorMessage = error.localizedDescription
         }

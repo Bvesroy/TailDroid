@@ -8,6 +8,7 @@ private final class MenuBarViewState: ObservableObject {
     @Published var selectedTab: MenuBarView.DetailTab = .stream
     @Published var isRevokeConfirmationPresented = false
     @Published var isDropTargeted = false
+    @Published var oneTimeUnlockPIN: String = ""
 }
 
 struct MenuBarView: View {
@@ -56,6 +57,9 @@ struct MenuBarView: View {
                 if let device = appState.selectedDevice {
                     if case let .ringing(caller) = appState.incomingCallState {
                         incomingCallBanner(caller: caller, deviceID: device.id)
+                    }
+                    if appState.lockedScreenDeviceID == device.id {
+                        phoneLockedBanner(deviceID: device.id)
                     }
                     heroDeviceCard(device)
                     activeBubblesStrip(for: device)
@@ -935,6 +939,54 @@ struct MenuBarView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.green.opacity(0.14)))
+    }
+
+    private func phoneLockedBanner(deviceID: UUID) -> some View {
+        let submitPIN = {
+            let pin = viewState.oneTimeUnlockPIN
+            viewState.oneTimeUnlockPIN = ""
+            guard !pin.isEmpty else { return }
+            Task { await appState.submitOneTimeUnlockPIN(deviceID: deviceID, pin: pin) }
+        }
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.orange)
+                Text("Phone Locked — Screen Off Paused")
+                    .font(.system(size: 11, weight: .semibold))
+                    .lineLimit(1)
+                FeatureInfoBadge(
+                    text: "Android blocks pattern/PIN capture (FLAG_SECURE). Unlock on your phone or enter a one-time PIN below; Screen Off engages automatically once unlocked.",
+                    size: 9
+                )
+                Spacer(minLength: 0)
+            }
+
+            HStack(spacing: 6) {
+                SecureField("One-time PIN (never saved)", text: $viewState.oneTimeUnlockPIN)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 11))
+                    .onSubmit(submitPIN)
+                Button("Unlock", action: submitPIN)
+                    .buttonStyle(.borderedProminent)
+                    .tint(.orange)
+                    .controlSize(.small)
+                    .disabled(viewState.oneTimeUnlockPIN.isEmpty)
+            }
+
+            Text("Using Pattern? Unlock on phone once or enable Extend Unlock.")
+                .font(.system(size: 9.5))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.orange.opacity(0.12)))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(Color.orange.opacity(0.28), lineWidth: 0.5)
+        )
     }
 
     private func feedbackToast(text: String, isError: Bool) -> some View {

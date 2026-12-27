@@ -103,4 +103,24 @@ struct PowerFeaturesTests {
         #expect(ADBClient.mimeType(forPath: "/sdcard/Download/archive.bin") == "*/*")
         #expect(ADBClient.mimeType(forPath: "/sdcard/Download/noext") == "*/*")
     }
+
+    @Test
+    func adbClientParseKeyguardLockedDetectsLockedAndUnlockedStates() {
+        let lockedOutput = """
+          mDreamingLockscreen=false mShowingLockscreen=true
+          isStatusBarKeyguard=false
+        """
+        #expect(ADBClient.parseKeyguardLocked(from: lockedOutput) == true)
+
+        let dreamingOutput = """
+          mDreamingLockscreen=true mShowingLockscreen=false
+        """
+        #expect(ADBClient.parseKeyguardLocked(from: dreamingOutput) == true)
+
+        let unlockedOutput = """
+          mDreamingLockscreen=false mShowingLockscreen=false
+          isStatusBarKeyguard=false mKeyguardShowing=false
+        """
+        #expect(ADBClient.parseKeyguardLocked(from: unlockedOutput) == false)
+    }
 }

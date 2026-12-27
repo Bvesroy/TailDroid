@@ -657,6 +657,12 @@ struct DeviceControlsView: View {
                 hardwareButton("Wake/Lock", icon: "power", info: "Toggle the phone screen wake or lock state.") {
                     Task { await appState.sendKeyEvent(.power, to: device.id) }
                 }
+                hardwareButton("Screen Off", icon: "moon.zzz.fill", tint: .indigo, info: "Turn off the phone's physical display while keeping the stream active.") {
+                    Task { await appState.togglePhysicalScreenPower(for: device.id, on: false) }
+                }
+                hardwareButton("Wake Screen", icon: "sun.max.fill", tint: .orange, info: "Wake the phone's physical display.") {
+                    Task { await appState.togglePhysicalScreenPower(for: device.id, on: true) }
+                }
                 hardwareButton("Vol -", icon: "speaker.minus.fill", info: "Decrease Android volume.") {
                     Task { await appState.sendKeyEvent(.volumeDown, to: device.id) }
                 }
