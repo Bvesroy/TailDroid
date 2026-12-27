@@ -1,18 +1,25 @@
+import AppKit
 import Combine
 import Foundation
 import TailDroidCore
 import UserNotifications
 
-/// Mirrors Android device notifications to macOS Notification Center.
+/// Mirrors Android device notifications to macOS Notification Center and the floating HUD.
 @MainActor
 public final class NotificationMirrorService: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
     @Published public private(set) var isAuthorized: Bool = false
+    @Published public private(set) var recentNotifications: [MirroredNotificationItem] = []
 
     public var onNotificationClicked: (@MainActor (UUID) -> Void)?
 
     private var seenNotificationIDs: Set<String> = []
     private var seenNotificationOrder: [String] = []
     private let maxSeenIDs: Int = 500
+    private let maxRecentNotifications: Int = 30
+
+    nonisolated private static let categoryIdentifier = "TAILDROID_ANDROID_NOTIF"
+    nonisolated private static let openScreenActionIdentifier = "OPEN_SCREEN"
+    nonisolated private static let copyTextActionIdentifier = "COPY_TEXT"
 
     private var hasAppBundle: Bool {
         Bundle.main.bundleIdentifier != nil
@@ -22,7 +29,26 @@ public final class NotificationMirrorService: NSObject, ObservableObject, UNUser
         self.onNotificationClicked = onNotificationClicked
         super.init()
         if hasAppBundle {
-            UNUserNotificationCenter.current().delegate = self
+            let center = UNUserNotificationCenter.current()
+            center.delegate = self
+
+            let openAction = UNNotificationAction(
+                identifier: Self.openScreenActionIdentifier,
+                title: "Open Screen",
+                options: [.foreground]
+            )
+            let copyAction = UNNotificationAction(
+                identifier: Self.copyTextActionIdentifier,
+                title: "Copy",
+                options: []
+            )
+            let category = UNNotificationCategory(
+                identifier: Self.categoryIdentifier,
+                actions: [openAction, copyAction],
+                intentIdentifiers: [],
+                options: []
+            )
+            center.setNotificationCategories([category])
         }
     }
 
@@ -51,11 +77,7 @@ public final class NotificationMirrorService: NSObject, ObservableObject, UNUser
         deviceID: UUID,
         deviceName: String
     ) {
-        guard hasAppBundle else {
-            return
-        }
-
-        let center = UNUserNotificationCenter.current()
+        let center = hasAppBundle ? UNUserNotificationCenter.current() : nil
 
         for notification in notifications {
             let dedupeKey = "\(deviceID.uuidString):\(notification.id)"
@@ -65,19 +87,60 @@ public final class NotificationMirrorService: NSObject, ObservableObject, UNUser
 
             recordSeenID(dedupeKey)
 
-            let content = UNMutableNotificationContent()
-            content.title = "\(deviceName): \(notification.title)"
-            content.body = notification.text
-            content.sound = .default
-            content.userInfo = ["deviceID": deviceID.uuidString]
-
-            let request = UNNotificationRequest(
-                identifier: dedupeKey,
-                content: content,
-                trigger: nil
+            let appName = Self.friendlyAppName(for: notification.packageName)
+            let resolvedTitle = notification.title.isEmpty ? appName : notification.title
+            let item = MirroredNotificationItem(
+                id: dedupeKey,
+                deviceID: deviceID,
+                deviceName: deviceName,
+                appName: appName,
+                packageName: notification.packageName,
+                title: resolvedTitle,
+                body: notification.text,
+                postTime: notification.postTime
             )
-            center.add(request, withCompletionHandler: nil)
+
+            recentNotifications.insert(item, at: 0)
+            if recentNotifications.count > maxRecentNotifications {
+                recentNotifications.removeLast(recentNotifications.count - maxRecentNotifications)
+            }
+
+            NotificationHUDController.shared.show(
+                item: item,
+                onOpenScreen: { [weak self] in
+                    self?.onNotificationClicked?(deviceID)
+                },
+                onCopy: {
+                    let textToCopy = notification.text.isEmpty ? resolvedTitle : notification.text
+                    Self.copyToPasteboard(textToCopy)
+                }
+            )
+
+            if let center {
+                let content = UNMutableNotificationContent()
+                content.title = resolvedTitle
+                content.subtitle = "\(appName) · \(deviceName)"
+                content.body = notification.text
+                content.sound = .default
+                content.categoryIdentifier = Self.categoryIdentifier
+                content.userInfo = [
+                    "deviceID": deviceID.uuidString,
+                    "body": notification.text
+                ]
+
+                let request = UNNotificationRequest(
+                    identifier: dedupeKey,
+                    content: content,
+                    trigger: nil
+                )
+                center.add(request, withCompletionHandler: nil)
+            }
         }
+    }
+
+    /// Clears the recent mirrored notifications history.
+    public func clearRecentNotifications() {
+        recentNotifications.removeAll()
     }
 
     /// Clears the deduplication history of previously mirrored notifications.
@@ -96,6 +159,64 @@ public final class NotificationMirrorService: NSObject, ObservableObject, UNUser
         }
     }
 
+    private static func copyToPasteboard(_ text: String) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+    }
+
+    private static func friendlyAppName(for packageName: String) -> String {
+        let knownApps: [String: String] = [
+            "com.whatsapp": "WhatsApp",
+            "com.whatsapp.w4b": "WhatsApp Business",
+            "com.google.android.gm": "Gmail",
+            "com.google.android.apps.messaging": "Messages",
+            "com.android.mms": "Messages",
+            "com.samsung.android.messaging": "Messages",
+            "org.telegram.messenger": "Telegram",
+            "org.thoughtcrime.securesms": "Signal",
+            "com.Slack": "Slack",
+            "com.slack": "Slack",
+            "com.discord": "Discord",
+            "com.instagram.android": "Instagram",
+            "com.facebook.orca": "Messenger",
+            "com.facebook.katana": "Facebook",
+            "com.twitter.android": "X",
+            "com.x.android": "X",
+            "com.microsoft.teams": "Teams",
+            "com.microsoft.office.outlook": "Outlook",
+            "com.google.android.dialer": "Phone",
+            "com.android.dialer": "Phone",
+            "com.samsung.android.dialer": "Phone",
+            "com.google.android.calendar": "Calendar",
+            "com.spotify.music": "Spotify",
+            "com.google.android.youtube": "YouTube",
+            "com.ubercab": "Uber"
+        ]
+
+        if let mapped = knownApps[packageName] {
+            return mapped
+        }
+
+        let genericSegments: Set<String> = [
+            "com", "org", "net", "io", "app", "android", "google", "apps",
+            "client", "mobile", "lite", "pro", "free", "release", "beta"
+        ]
+        let segments = packageName
+            .split(separator: ".")
+            .map(String.init)
+            .filter { !$0.isEmpty }
+
+        if let meaningful = segments.last(where: { !genericSegments.contains($0.lowercased()) }) ?? segments.last {
+            return meaningful
+                .replacingOccurrences(of: "_", with: " ")
+                .replacingOccurrences(of: "-", with: " ")
+                .capitalized
+        }
+
+        return "Android App"
+    }
+
     // MARK: - UNUserNotificationCenterDelegate
 
     nonisolated public func userNotificationCenter(
@@ -111,8 +232,17 @@ public final class NotificationMirrorService: NSObject, ObservableObject, UNUser
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        if let deviceIDString = response.notification.request.content.userInfo["deviceID"] as? String,
-           let deviceID = UUID(uuidString: deviceIDString) {
+        let actionID = response.actionIdentifier
+        let userInfo = response.notification.request.content.userInfo
+        let bodyText = (userInfo["body"] as? String) ?? response.notification.request.content.body
+        let deviceIDString = userInfo["deviceID"] as? String
+        let deviceID = deviceIDString.flatMap(UUID.init(uuidString:))
+
+        if actionID == Self.copyTextActionIdentifier {
+            Task { @MainActor in
+                Self.copyToPasteboard(bodyText)
+            }
+        } else if let deviceID {
             Task { @MainActor [weak self] in
                 self?.onNotificationClicked?(deviceID)
             }

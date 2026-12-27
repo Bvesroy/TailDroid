@@ -158,4 +158,35 @@ struct PowerFeaturesTests {
         """
         #expect(ADBClient.parseServiceCallParcelString(validParcel) == "Hi!")
     }
+
+    @Test
+    func adbClientParseNotificationsPrefersFullBigTextAndSpannableStringBuilder() {
+        let dump = """
+          NotificationRecord(0x1234abcd: pkg=com.whatsapp user=UserHandle{0} id=1 key=0|com.whatsapp|1|null|10123: )
+            postTime=1735200000000
+            android.title=String (Alice)
+            android.title.big=SpannableStringBuilder (Alice (Work))
+            android.text=String (Hey, are you...)
+            android.bigText=SpannableStringBuilder (Hey, are you free for the architecture sync at 4 PM?)
+            android.subText=SpannedString (2 unread)
+          NotificationRecord(0xdeadbeef: pkg=com.slack user=UserHandle{0} id=2 key=0|com.slack|2|null|10124: )
+            postTime=1735200060000
+            android.title=StringBuilder (DevOps)
+            android.text=String (3 new messages)
+            android.textLines=[SpannableString (Deploy started), SpannableStringBuilder (Tests passed)]
+        """
+
+        let notifications = ADBClient.parseNotifications(from: dump)
+        #expect(notifications.count == 2)
+
+        #expect(notifications[0].id == "0|com.whatsapp|1|null|10123")
+        #expect(notifications[0].packageName == "com.whatsapp")
+        #expect(notifications[0].title == "Alice (Work)")
+        #expect(notifications[0].text == "2 unread\nHey, are you free for the architecture sync at 4 PM?")
+
+        #expect(notifications[1].id == "0|com.slack|2|null|10124")
+        #expect(notifications[1].packageName == "com.slack")
+        #expect(notifications[1].title == "DevOps")
+        #expect(notifications[1].text == "Deploy started\nTests passed")
+    }
 }

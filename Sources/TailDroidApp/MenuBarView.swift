@@ -10,6 +10,7 @@ private final class MenuBarViewState: ObservableObject {
     @Published var isDropTargeted = false
     @Published var oneTimeUnlockPIN: String = ""
     @Published var showPINUnlockField = false
+    @Published var showNotificationsPopover = false
 }
 
 struct MenuBarView: View {
@@ -48,6 +49,10 @@ struct MenuBarView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             headerBar
+
+            if viewState.showNotificationsPopover {
+                notificationsFeedCard
+            }
 
             if appState.devices.isEmpty {
                 emptyStateCard
@@ -144,7 +149,7 @@ struct MenuBarView: View {
     // MARK: - Header
 
     private var headerBar: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             TailDroidMorphLogoView(size: 28, cornerRadius: 8)
 
             Text("TailDroid")
@@ -153,6 +158,8 @@ struct MenuBarView: View {
             Spacer()
 
             tailscalePill
+
+            notificationsBellButton
 
             Button {
                 appState.openSetupWizard()
@@ -181,6 +188,188 @@ struct MenuBarView: View {
             .buttonStyle(.plain)
             .help("Pair a new Android device via USB for wireless Tailscale control.")
         }
+    }
+
+    private var notificationsBellButton: some View {
+        let count = appState.notificationMirrorService.recentNotifications.count
+        let isActive = viewState.showNotificationsPopover
+        return Button {
+            viewState.showNotificationsPopover.toggle()
+        } label: {
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: (isActive || count > 0) ? "bell.fill" : "bell")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(isActive ? Color.accentColor : Color.primary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(isActive ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.08))
+                    )
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .stroke(isActive ? Color.accentColor.opacity(0.35) : Color.primary.opacity(0.1), lineWidth: 0.5)
+                    )
+
+                if count > 0 {
+                    Text(count > 99 ? "99+" : "\(count)")
+                        .font(.system(size: 8.5, weight: .bold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(Capsule(style: .continuous).fill(Color.red))
+                        .offset(x: 4, y: -4)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .help("View recent mirrored Android notifications.")
+    }
+
+    private var notificationsFeedCard: some View {
+        let notifications = appState.notificationMirrorService.recentNotifications
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "bell.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                Text("Notifications")
+                    .font(.system(size: 12, weight: .semibold))
+                if !notifications.isEmpty {
+                    Text("\(notifications.count)")
+                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Capsule(style: .continuous).fill(Color.primary.opacity(0.08)))
+                }
+                Spacer()
+                if !notifications.isEmpty {
+                    Button("Clear") {
+                        appState.notificationMirrorService.clearRecentNotifications()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                }
+                Button {
+                    viewState.showNotificationsPopover = false
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+
+            if notifications.isEmpty {
+                Text("No recent mirrored notifications.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 6)
+            } else {
+                ScrollView(.vertical, showsIndicators: true) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(notifications) { item in
+                            notificationFeedRow(item)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 220)
+            }
+        }
+        .padding(10)
+        .modernCard()
+    }
+
+    private func notificationFeedRow(_ item: MirroredNotificationItem) -> some View {
+        let appLabel = item.appName.isEmpty ? item.packageName : item.appName
+        let copyText = [item.title, item.body]
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
+
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Text(appLabel)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(Color.accentColor.opacity(0.12))
+                    )
+
+                if !item.deviceName.isEmpty {
+                    Text(item.deviceName)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
+                if let postTime = item.postTime {
+                    Text(postTime, style: .relative)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if !item.title.isEmpty {
+                Text(item.title)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if !item.body.isEmpty {
+                Text(item.body)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    let pasteboard = NSPasteboard.general
+                    pasteboard.clearContents()
+                    pasteboard.setString(copyText, forType: .string)
+                    appState.statusMessage = "Copied notification."
+                } label: {
+                    Label("Copy", systemImage: "doc.on.doc")
+                        .font(.system(size: 10, weight: .medium))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .disabled(copyText.isEmpty)
+
+                Button {
+                    Task {
+                        await appState.openScreen(deviceID: item.deviceID)
+                    }
+                } label: {
+                    Label("Open Screen", systemImage: "iphone")
+                        .font(.system(size: 10, weight: .medium))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+
+                Spacer()
+            }
+            .padding(.top, 2)
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.primary.opacity(0.035))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(Color.primary.opacity(0.07), lineWidth: 0.5)
+        )
     }
 
     private var tailscalePill: some View {
@@ -1007,14 +1196,15 @@ struct MenuBarView: View {
 
     private func feedbackToast(text: String, isError: Bool) -> some View {
         let color: Color = isError ? .red : .green
-        return HStack(spacing: 7) {
+        return HStack(alignment: .top, spacing: 7) {
             Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                 .font(.system(size: 12))
                 .foregroundStyle(color)
+                .padding(.top, 1)
             Text(text)
                 .font(.system(size: 11))
-                .lineLimit(2)
-            Spacer()
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
             Button {
                 appState.clearFeedback()
             } label: {
@@ -1023,6 +1213,7 @@ struct MenuBarView: View {
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
+            .padding(.top, 1)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)

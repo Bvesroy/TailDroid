@@ -174,6 +174,13 @@ public final class AppState: ObservableObject {
             }
         }
 
+        notificationMirrorService.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.objectWillChange.send()
+            }
+            .store(in: &cancellables)
+
         manager.objectWillChange
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in

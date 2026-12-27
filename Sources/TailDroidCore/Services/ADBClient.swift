@@ -484,7 +484,11 @@ public struct ADBClient: ADBServicing, Sendable {
         var currentID: String?
         var currentPackage: String?
         var currentTitle = ""
+        var currentBigTitle = ""
         var currentText = ""
+        var currentBigText = ""
+        var currentSubText = ""
+        var currentTextLines: [String] = []
         var currentPostTime: Date?
 
         func flushCurrentRecord() {
@@ -494,8 +498,40 @@ public struct ADBClient: ADBServicing, Sendable {
                 return
             }
             let trimmedTitle = currentTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmedBigTitle = currentBigTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedTitle: String
+            if !trimmedBigTitle.isEmpty && (trimmedTitle.isEmpty || trimmedBigTitle.count >= trimmedTitle.count) {
+                resolvedTitle = trimmedBigTitle
+            } else {
+                resolvedTitle = trimmedTitle
+            }
+
             let trimmedText = currentText.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmedTitle.isEmpty || !trimmedText.isEmpty else {
+            let trimmedBigText = currentBigText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let joinedTextLines = currentTextLines
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .joined(separator: "\n")
+
+            var resolvedText: String
+            if !trimmedBigText.isEmpty {
+                resolvedText = trimmedBigText
+            } else if !joinedTextLines.isEmpty {
+                resolvedText = joinedTextLines
+            } else {
+                resolvedText = trimmedText
+            }
+
+            let trimmedSubText = currentSubText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedSubText.isEmpty && !resolvedText.contains(trimmedSubText) {
+                if resolvedText.isEmpty {
+                    resolvedText = trimmedSubText
+                } else {
+                    resolvedText = "\(trimmedSubText)\n\(resolvedText)"
+                }
+            }
+
+            guard !resolvedTitle.isEmpty || !resolvedText.isEmpty else {
                 return
             }
             guard seenIDs.insert(id).inserted else {
@@ -505,8 +541,8 @@ public struct ADBClient: ADBServicing, Sendable {
                 AndroidNotification(
                     id: id,
                     packageName: pkg,
-                    title: trimmedTitle,
-                    text: trimmedText,
+                    title: resolvedTitle,
+                    text: resolvedText,
                     postTime: currentPostTime
                 )
             )
@@ -522,7 +558,11 @@ public struct ADBClient: ADBServicing, Sendable {
                 currentID = nil
                 currentPackage = nil
                 currentTitle = ""
+                currentBigTitle = ""
                 currentText = ""
+                currentBigText = ""
+                currentSubText = ""
+                currentTextLines = []
                 currentPostTime = nil
 
                 if let pkg = extractTokenValue(prefix: "pkg=", in: line) {
@@ -549,8 +589,16 @@ public struct ADBClient: ADBServicing, Sendable {
                 currentPostTime = Date(timeIntervalSince1970: ms / 1000.0)
             } else if line.hasPrefix("android.title=") {
                 currentTitle = extractNotificationExtraValue(from: line, key: "android.title=")
+            } else if line.hasPrefix("android.title.big=") {
+                currentBigTitle = extractNotificationExtraValue(from: line, key: "android.title.big=")
             } else if line.hasPrefix("android.text=") {
                 currentText = extractNotificationExtraValue(from: line, key: "android.text=")
+            } else if line.hasPrefix("android.bigText=") {
+                currentBigText = extractNotificationExtraValue(from: line, key: "android.bigText=")
+            } else if line.hasPrefix("android.subText=") {
+                currentSubText = extractNotificationExtraValue(from: line, key: "android.subText=")
+            } else if line.hasPrefix("android.textLines=") {
+                currentTextLines = extractNotificationTextLines(from: line, key: "android.textLines=")
             }
         }
 
@@ -991,8 +1039,17 @@ public struct ADBClient: ADBServicing, Sendable {
         return nil
     }
 
-    private static func extractNotificationExtraValue(from line: String, key: String) -> String {
-        let raw = String(line.dropFirst(key.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+    private static let notificationExtraTypePrefixes: Set<String> = [
+        "String",
+        "SpannableString",
+        "SpannableStringBuilder",
+        "SpannedString",
+        "StringBuilder",
+        "CharSequence"
+    ]
+
+    private static func unwrapNotificationExtraValue(_ rawValue: String) -> String {
+        let raw = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
         if raw == "null" {
             return ""
         }
@@ -1000,11 +1057,32 @@ public struct ADBClient: ADBServicing, Sendable {
            let closeParen = raw.lastIndex(of: ")"),
            openParen < closeParen {
             let typePrefix = raw[..<openParen].trimmingCharacters(in: .whitespacesAndNewlines)
-            if typePrefix == "String" || typePrefix == "SpannableString" || typePrefix == "CharSequence" {
+            if notificationExtraTypePrefixes.contains(typePrefix) {
                 return String(raw[raw.index(after: openParen)..<closeParen])
             }
         }
         return raw
+    }
+
+    private static func extractNotificationExtraValue(from line: String, key: String) -> String {
+        let raw = String(line.dropFirst(key.count))
+        return unwrapNotificationExtraValue(raw)
+    }
+
+    private static func extractNotificationTextLines(from line: String, key: String) -> [String] {
+        var raw = String(line.dropFirst(key.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        if raw.isEmpty || raw == "null" {
+            return []
+        }
+        if let openBracket = raw.firstIndex(of: "["),
+           let closeBracket = raw.lastIndex(of: "]"),
+           openBracket < closeBracket {
+            raw = String(raw[raw.index(after: openBracket)..<closeBracket])
+        }
+        return raw
+            .components(separatedBy: ",")
+            .map { unwrapNotificationExtraValue($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
     }
 }
 
