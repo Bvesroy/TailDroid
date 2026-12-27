@@ -1,12 +1,14 @@
 <div align="center">
 
-# 📱 TailDroid
+<img src="docs/assets/taildroid-logo.png" alt="TailDroid Logo" width="128" height="128" />
+
+# TailDroid
 
 **Persistent, zero-terminal Android remote control, audio routing & calling for macOS — over USB, Local Wi-Fi, and Tailscale.**
 
 [![macOS 14+](https://img.shields.io/badge/macOS-14.0%2B-000000?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/Bvesroy/TailDroid)
 [![Swift 6](https://img.shields.io/badge/Swift-6.0-F05138?style=for-the-badge&logo=swift&logoColor=white)](https://swift.org)
-[![Tests](https://img.shields.io/badge/Tests-48%20Passing-2EA44F?style=for-the-badge&logo=checkmarx&logoColor=white)](Tests/TailDroidCoreTests)
+[![Tests](https://img.shields.io/badge/Tests-92%20Passing-2EA44F?style=for-the-badge&logo=checkmarx&logoColor=white)](Tests/TailDroidCoreTests)
 [![Release v1.1.0](https://img.shields.io/badge/Release-v1.1.0%20DMG-0A84FF?style=for-the-badge&logo=github)](https://github.com/Bvesroy/TailDroid/releases/tag/v1.1.0)
 
 *Pair once over USB. Control your phone anywhere on your tailnet — with Metal-accelerated `scrcpy`, CoreAudio headphone routing, rootless `AudioPolicy` Mac mic injection, and a floating Phone Dialer.*
