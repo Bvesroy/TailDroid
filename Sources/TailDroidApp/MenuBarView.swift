@@ -9,6 +9,7 @@ private final class MenuBarViewState: ObservableObject {
     @Published var isRevokeConfirmationPresented = false
     @Published var isDropTargeted = false
     @Published var oneTimeUnlockPIN: String = ""
+    @Published var showPINUnlockField = false
 }
 
 struct MenuBarView: View {
@@ -954,31 +955,46 @@ struct MenuBarView: View {
                 Image(systemName: "lock.fill")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.orange)
-                Text("Phone Locked — Screen Off Paused")
+                Text("Phone Locked — Waiting for Unlock")
                     .font(.system(size: 11, weight: .semibold))
                     .lineLimit(1)
                 FeatureInfoBadge(
-                    text: "Android blocks pattern/PIN capture (FLAG_SECURE). Unlock on your phone or enter a one-time PIN below; Screen Off engages automatically once unlocked.",
+                    text: "Android blocks pattern/PIN capture (FLAG_SECURE). Unlock on your phone with fingerprint, face, or pattern — Screen Off engages automatically.",
                     size: 9
                 )
                 Spacer(minLength: 0)
+                Button {
+                    appState.lockedScreenDeviceID = nil
+                    appState.isWaitingForUnlockToDarken = false
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Dismiss lock notice")
             }
 
-            HStack(spacing: 6) {
-                SecureField("One-time PIN (never saved)", text: $viewState.oneTimeUnlockPIN)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 11))
-                    .onSubmit(submitPIN)
-                Button("Unlock", action: submitPIN)
-                    .buttonStyle(.borderedProminent)
-                    .tint(.orange)
-                    .controlSize(.small)
-                    .disabled(viewState.oneTimeUnlockPIN.isEmpty)
-            }
-
-            Text("Using Pattern? Unlock on phone once or enable Extend Unlock.")
-                .font(.system(size: 9.5))
+            Text("Unlock on your phone (Fingerprint / Pattern / Face) — Screen Off will engage automatically.")
+                .font(.system(size: 10))
                 .foregroundStyle(.secondary)
+
+            DisclosureGroup("Have a numeric PIN? Unlock from Mac", isExpanded: $viewState.showPINUnlockField) {
+                HStack(spacing: 6) {
+                    SecureField("Your Android PIN (never saved)", text: $viewState.oneTimeUnlockPIN)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 11))
+                        .onSubmit(submitPIN)
+                    Button("Unlock", action: submitPIN)
+                        .buttonStyle(.borderedProminent)
+                        .tint(.orange)
+                        .controlSize(.small)
+                        .disabled(viewState.oneTimeUnlockPIN.isEmpty)
+                }
+                .padding(.top, 4)
+            }
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(.secondary)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
