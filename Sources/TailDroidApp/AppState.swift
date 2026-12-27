@@ -39,6 +39,7 @@ public final class AppState: ObservableObject {
     public let hotspotController = HotspotController()
     public let cameraStreamManager = CameraStreamManager()
     public let virtualCameraManager = VirtualCameraManager()
+    public let anywhereService = TailDroidAnywhereService()
 
     @Published public var selectedDeviceID: UUID?
     @Published public var recoveryDeviceID: UUID?
@@ -210,7 +211,8 @@ public final class AppState: ObservableObject {
             handoffService.objectWillChange.eraseToAnyPublisher(),
             hotspotController.objectWillChange.eraseToAnyPublisher(),
             cameraStreamManager.objectWillChange.eraseToAnyPublisher(),
-            virtualCameraManager.objectWillChange.eraseToAnyPublisher()
+            virtualCameraManager.objectWillChange.eraseToAnyPublisher(),
+            anywhereService.objectWillChange.eraseToAnyPublisher()
         ]
         for publisher in continuityPublishers {
             publisher
@@ -318,6 +320,11 @@ public final class AppState: ObservableObject {
     public func prepareSetupWizard() {
         setupWizardCoordinator.reset()
         setupWizardCoordinator.startUSBPolling()
+    }
+
+    public func openSetupWizard() {
+        prepareSetupWizard()
+        SetupWizardPanelController.shared.show(appState: self)
     }
 
     public func prepareRecoveryGuide(for deviceID: UUID) {

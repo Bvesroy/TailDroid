@@ -1,0 +1,16 @@
+{
+  "name": "taildroid-signalling",
+  "version": "1.0.0",
+  "description": "Zero-bloat WebSocket signalling and rendezvous server for TailDroid Anywhere",
+  "main": "server.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

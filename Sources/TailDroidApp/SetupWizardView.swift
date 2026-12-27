@@ -6,14 +6,18 @@ public struct SetupWizardView: View {
     @ObservedObject public var coordinator: SetupWizardCoordinator
     public var onComplete: () -> Void
 
+    public var onProvisionUSB: (() -> Void)?
+
     @StateObject private var form = SetupWizardFormState()
 
     public init(
         coordinator: SetupWizardCoordinator,
-        onComplete: @escaping () -> Void
+        onComplete: @escaping () -> Void,
+        onProvisionUSB: (() -> Void)? = nil
     ) {
         self.coordinator = coordinator
         self.onComplete = onComplete
+        self.onProvisionUSB = onProvisionUSB
     }
 
     private var activeStep: SetupWizardStep {
@@ -34,21 +38,31 @@ public struct SetupWizardView: View {
             Divider()
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    stepContent(for: activeStep)
+                VStack(alignment: .leading, spacing: 14) {
+                    ZStack {
+                        stepContent(for: activeStep)
+                            .id(activeStep)
+                            .transition(
+                                .asymmetric(
+                                    insertion: .move(edge: .trailing).combined(with: .opacity),
+                                    removal: .move(edge: .leading).combined(with: .opacity)
+                                )
+                            )
+                    }
+                    .animation(.spring(response: 0.32, dampingFraction: 0.86), value: activeStep)
 
                     if let error = coordinator.errorMessage, !error.isEmpty {
                         errorBanner(error)
                     }
                 }
-                .padding(20)
+                .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             Divider()
             footerSection
         }
-        .frame(minWidth: 560, idealWidth: 580, minHeight: 480, idealHeight: 500)
+        .frame(minWidth: 430, idealWidth: 440, minHeight: 410, idealHeight: 420)
         .onAppear {
             syncPortFieldsFromCoordinator()
             if activeStep == .detectUSB {
@@ -96,20 +110,91 @@ public struct SetupWizardView: View {
                 }
             }
 
-            ProgressView(value: Double(activeStepIndex + 1), total: Double(totalSteps))
-                .progressViewStyle(.linear)
+            animatedStepProgressTrack
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(.background)
+    }
 
-            HStack(spacing: 6) {
-                ForEach(Array(SetupWizardStep.allCases.enumerated()), id: \.element) { index, step in
+    private var animatedStepProgressTrack: some View {
+        let progress = totalSteps > 1
+            ? Double(activeStepIndex + 1) / Double(totalSteps)
+            : 1.0
+
+        return VStack(spacing: 8) {
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
                     Capsule()
-                        .fill(stepIndicatorColor(for: step, index: index))
-                        .frame(height: 4)
+                        .fill(Color.secondary.opacity(0.16))
+                        .frame(height: 5)
+
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [.accentColor, .teal],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: max(8, geo.size.width * progress), height: 5)
+                        .animation(.spring(response: 0.42, dampingFraction: 0.82), value: activeStepIndex)
+                }
+            }
+            .frame(height: 5)
+
+            HStack(spacing: 0) {
+                ForEach(Array(SetupWizardStep.allCases.enumerated()), id: \.element) { index, step in
+                    let isCompleted = index < activeStepIndex
+                    let isActive = index == activeStepIndex
+
+                    Button {
+                        if isCompleted {
+                            form.stepOverride = step
+                        }
+                    } label: {
+                        ZStack {
+                            if isActive {
+                                Circle()
+                                    .stroke(Color.accentColor.opacity(0.35), lineWidth: 3)
+                                    .frame(width: 20, height: 20)
+                                    .shadow(color: Color.accentColor.opacity(0.45), radius: 4)
+                            }
+
+                            Circle()
+                                .fill(
+                                    isCompleted
+                                        ? Color.teal
+                                        : (isActive ? Color.accentColor : Color.secondary.opacity(0.22))
+                                )
+                                .frame(width: 14, height: 14)
+
+                            if isCompleted {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 7.5, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .transition(.scale.combined(with: .opacity))
+                            } else if isActive {
+                                Circle()
+                                    .fill(.white)
+                                    .frame(width: 5, height: 5)
+                                    .transition(.scale.combined(with: .opacity))
+                            }
+                        }
+                        .frame(width: 22, height: 22)
+                        .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!isCompleted)
+                    .help(stepTitle(step))
+                    .animation(.spring(response: 0.42, dampingFraction: 0.82), value: activeStepIndex)
+
+                    if index < totalSteps - 1 {
+                        Spacer(minLength: 0)
+                    }
                 }
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 14)
-        .background(.background)
     }
 
     private var footerSection: some View {
@@ -136,12 +221,12 @@ public struct SetupWizardView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .frame(maxWidth: 260, alignment: .trailing)
+                .frame(maxWidth: 160, alignment: .trailing)
 
             primaryFooterAction
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
         .background(.background)
     }
 
@@ -251,52 +336,159 @@ public struct SetupWizardView: View {
     }
 
     private var detectUSBView: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
+            Picker("Setup Mode", selection: $form.provisioningMode) {
+                Text("USB Setup").tag(AnywhereProvisioningMode.usbBootstrap)
+                Text("TailDroid Anywhere (QR / No Tailscale)").tag(AnywhereProvisioningMode.wirelessQR)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .onChange(of: form.provisioningMode) { _, newMode in
+                if newMode == .wirelessQR, form.pairingToken == nil {
+                    generateNewPairingToken()
+                }
+            }
+
+            if form.provisioningMode == .usbBootstrap {
+                stepHeaderCard(
+                    icon: "cable.connector",
+                    title: "Connect Android Device via USB",
+                    subtitle: "Plug in your phone with a data-capable USB cable and enable USB Debugging in Developer options."
+                )
+
+                GroupBox("Live USB Detection") {
+                    HStack(spacing: 12) {
+                        Circle()
+                            .fill(coordinator.isUSBPresent ? Color.green : Color.orange)
+                            .frame(width: 10, height: 10)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            if let usb = coordinator.detectedUSBDevice {
+                                Text("Detected: \(usb.model ?? usb.serial)")
+                                    .font(.headline)
+                                Text("Serial: \(usb.serial) • State: \(usb.authState.rawValue)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                Text(form.isAutoPolling ? "Scanning for USB devices automatically..." : "No USB device detected yet")
+                                    .font(.subheadline.weight(.medium))
+                                Text("Ensure Developer options → USB debugging is enabled.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+
+                        Spacer()
+
+                        if form.isAutoPolling {
+                            ProgressView()
+                                .controlSize(.small)
+                        }
+
+                        Button(form.isAutoPolling ? "Pause Scan" : "Auto-Scan") {
+                            if form.isAutoPolling {
+                                form.isAutoPolling = false
+                                coordinator.stopPolling()
+                            } else {
+                                form.isAutoPolling = true
+                                coordinator.startUSBPolling()
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    .padding(8)
+                }
+            } else {
+                anywhereQRPairingView
+            }
+        }
+        .onAppear {
+            if form.provisioningMode == .wirelessQR, form.pairingToken == nil {
+                generateNewPairingToken()
+            }
+        }
+    }
+
+    private var anywhereQRPairingView: some View {
+        VStack(alignment: .leading, spacing: 12) {
             stepHeaderCard(
-                icon: "cable.connector",
-                title: "Connect Android Device via USB",
-                subtitle: "Plug in your phone with a data-capable USB cable and enable USB Debugging in Developer options."
+                icon: "qrcode.viewfinder",
+                title: "TailDroid Anywhere (No Tailscale)",
+                subtitle: "Scan this QR code with the TailDroid Android companion app to pair directly without Tailscale."
             )
 
-            GroupBox("Live USB Detection") {
-                HStack(spacing: 12) {
-                    Circle()
-                        .fill(coordinator.isUSBPresent ? Color.green : Color.orange)
-                        .frame(width: 10, height: 10)
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        if let usb = coordinator.detectedUSBDevice {
-                            Text("Detected: \(usb.model ?? usb.serial)")
-                                .font(.headline)
-                            Text("Serial: \(usb.serial) • State: \(usb.authState.rawValue)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        } else {
-                            Text(form.isAutoPolling ? "Scanning for USB devices automatically..." : "No USB device detected yet")
-                                .font(.subheadline.weight(.medium))
-                            Text("Ensure Developer options → USB debugging is enabled.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
+            GroupBox("QR Pairing Token") {
+                HStack(alignment: .center, spacing: 14) {
+                    if let token = form.pairingToken,
+                       let cgImage = TailDroidAnywhereService.generateQRCodeCGImage(from: token.toPairingURI()) {
+                        Image(cgImage, scale: 1.0, label: Text("TailDroid Anywhere QR Code"))
+                            .interpolation(.none)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 132, height: 132)
+                            .padding(8)
+                            .background(Color.white, in: RoundedRectangle(cornerRadius: 10))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10)
+                                    .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
+                            )
+                    } else {
+                        RoundedRectangle(cornerRadius: 10)
+                            .fill(Color.secondary.opacity(0.1))
+                            .frame(width: 148, height: 148)
+                            .overlay {
+                                ProgressView()
+                            }
                     }
 
-                    Spacer()
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 6) {
+                            Text("Pairing Code")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                            FeatureInfoBadge(text: "Enter this 6-digit code in the Android companion app if you cannot scan the QR code.")
+                        }
 
-                    if form.isAutoPolling {
-                        ProgressView()
+                        Text(form.pairingToken?.pairingCode ?? "------")
+                            .font(.system(.title3, design: .monospaced).weight(.bold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color.accentColor.opacity(0.12), in: Capsule())
+                            .foregroundStyle(Color.accentColor)
+                            .textSelection(.enabled)
+
+                        HStack(spacing: 6) {
+                            Button {
+                                if let onProvisionUSB {
+                                    onProvisionUSB()
+                                } else {
+                                    Task { await coordinator.detectUSBDevice() }
+                                }
+                            } label: {
+                                Label("Install Companion via USB", systemImage: "arrow.down.circle")
+                            }
+                            .buttonStyle(.borderedProminent)
                             .controlSize(.small)
-                    }
+                            .disabled(coordinator.isBusy)
 
-                    Button(form.isAutoPolling ? "Pause Scan" : "Auto-Scan") {
-                        if form.isAutoPolling {
-                            form.isAutoPolling = false
-                            coordinator.stopPolling()
-                        } else {
-                            form.isAutoPolling = true
-                            coordinator.startUSBPolling()
+                            FeatureInfoBadge(text: "Sideloads the TailDroid Anywhere companion APK onto a USB-connected Android device via ADB.")
+                        }
+
+                        HStack(spacing: 6) {
+                            Button {
+                                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                                    generateNewPairingToken()
+                                }
+                            } label: {
+                                Label("Regenerate QR", systemImage: "arrow.clockwise")
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+
+                            FeatureInfoBadge(text: "Generates a fresh pairing token and invalidates the previous QR code.")
                         }
                     }
-                    .buttonStyle(.bordered)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(8)
             }
@@ -738,14 +930,17 @@ public struct SetupWizardView: View {
         }
     }
 
-    private func stepIndicatorColor(for step: SetupWizardStep, index: Int) -> Color {
-        if index < activeStepIndex {
-            return .green
-        } else if step == activeStep {
-            return .accentColor
-        } else {
-            return .secondary.opacity(0.25)
-        }
+    private func generateNewPairingToken() {
+        let code = String(format: "%06d", Int.random(in: 0...999_999))
+        let secret = UUID().uuidString.replacingOccurrences(of: "-", with: "")
+        form.pairingToken = AnywherePairingToken(
+            deviceID: UUID(),
+            pairingCode: code,
+            hmacSecret: secret,
+            signallingURL: "https://relay.taildroid.app",
+            hotspotSSID: nil,
+            expiresAt: Date().addingTimeInterval(600)
+        )
     }
 
     private func syncPortFieldsFromCoordinator() {
@@ -844,6 +1039,8 @@ private final class SetupWizardFormState: ObservableObject {
     @Published var wirelessPairingCode: String = ""
     @Published var wirelessADBPortText: String = "5555"
     @Published var isAutoPolling: Bool = false
+    @Published var provisioningMode: AnywhereProvisioningMode = .usbBootstrap
+    @Published var pairingToken: AnywherePairingToken?
 }
 
 private enum WirelessPairingMode: String, CaseIterable, Identifiable {

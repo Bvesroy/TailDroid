@@ -150,9 +150,7 @@ struct MenuBarView: View {
             tailscalePill
 
             Button {
-                appState.prepareSetupWizard()
-                openWindow(id: "setup-wizard")
-                NSApp.activate(ignoringOtherApps: true)
+                appState.openSetupWizard()
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "plus")
@@ -212,9 +210,7 @@ struct MenuBarView: View {
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 12)
             Button {
-                appState.prepareSetupWizard()
-                openWindow(id: "setup-wizard")
-                NSApp.activate(ignoringOtherApps: true)
+                appState.openSetupWizard()
             } label: {
                 Text("Pair Your First Device")
                     .font(.system(size: 12, weight: .semibold))
