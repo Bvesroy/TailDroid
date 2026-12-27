@@ -10,6 +10,13 @@ public final class SetupWizardCoordinator: ObservableObject {
     @Published public private(set) var statusMessage: String = "Connect your Android device via USB and enable USB Debugging."
     @Published public private(set) var errorMessage: String?
 
+    public func setFeedback(status: String? = nil, error: String? = nil) {
+        if let status {
+            statusMessage = status
+        }
+        errorMessage = error
+    }
+
     @Published public private(set) var detectedUSBDevice: ADBDeviceInfo?
     @Published public private(set) var hardwareSerial: String?
     @Published public private(set) var deviceModel: String?

@@ -6,14 +6,14 @@ public struct SetupWizardView: View {
     @ObservedObject public var coordinator: SetupWizardCoordinator
     public var onComplete: () -> Void
 
-    public var onProvisionUSB: (() -> Void)?
+    public var onProvisionUSB: ((AnywherePairingToken?) -> Void)?
 
     @StateObject private var form = SetupWizardFormState()
 
     public init(
         coordinator: SetupWizardCoordinator,
         onComplete: @escaping () -> Void,
-        onProvisionUSB: (() -> Void)? = nil
+        onProvisionUSB: ((AnywherePairingToken?) -> Void)? = nil
     ) {
         self.coordinator = coordinator
         self.onComplete = onComplete
@@ -466,7 +466,7 @@ public struct SetupWizardView: View {
                         HStack(spacing: 6) {
                             Button {
                                 if let onProvisionUSB {
-                                    onProvisionUSB()
+                                    onProvisionUSB(form.pairingToken)
                                 } else {
                                     Task { await coordinator.detectUSBDevice() }
                                 }

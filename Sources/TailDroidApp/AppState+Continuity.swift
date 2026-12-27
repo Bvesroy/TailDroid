@@ -283,6 +283,67 @@ extension AppState {
         statusMessage = virtualCameraManager.statusDetail
     }
 
+    // MARK: - TailDroid Anywhere Provisioning
+
+    public func provisionCompanionViaUSB(token: AnywherePairingToken?) async {
+        clearFeedback()
+        setupWizardCoordinator.setFeedback(error: nil)
+
+        do {
+            let devicesList = try await adbClient.listDevices()
+            let usbTarget = devicesList.first(where: { !$0.isWireless && $0.authState == .authorized })?.serial
+            let anyTarget = usbTarget ?? selectedState.activeTarget ?? devicesList.first(where: { $0.authState == .authorized })?.serial
+            guard let target = anyTarget else {
+                let msg = "Connect an authorized Android phone via USB (or wireless ADB) first."
+                setupWizardCoordinator.setFeedback(error: msg)
+                errorMessage = msg
+                return
+            }
+
+            let candidateURLs: [URL?] = [
+                Bundle.main.url(forResource: "taildroid-companion", withExtension: "apk"),
+                URL(fileURLWithPath: "/Users/bves/Developer/Projects/projects/TailDroid/Resources/taildroid-companion.apk"),
+                URL(fileURLWithPath: "/Users/bves/Developer/Projects/projects/TailDroid/android-companion/app/build/outputs/apk/debug/app-debug.apk")
+            ]
+
+            var apkURL = candidateURLs.compactMap { $0 }.first { FileManager.default.fileExists(atPath: $0.path) }
+            if apkURL == nil {
+                let panel = NSOpenPanel()
+                panel.canChooseFiles = true
+                panel.canChooseDirectories = false
+                panel.allowsMultipleSelection = false
+                panel.allowedContentTypes = [UTType(filenameExtension: "apk") ?? .data]
+                panel.title = "Select TailDroid Companion APK"
+                panel.message = "No bundled companion APK found. Select app-debug.apk built from android-companion/."
+                panel.prompt = "Install APK"
+                if panel.runModal() == .OK {
+                    apkURL = panel.url
+                }
+            }
+
+            guard let resolvedAPK = apkURL else {
+                let msg = "Companion APK not found. Build android-companion/ in Android Studio/Gradle or pick an .apk file."
+                setupWizardCoordinator.setFeedback(error: msg)
+                errorMessage = msg
+                return
+            }
+
+            let activeToken = token ?? anywhereService.generateNewPairingToken()
+            try await anywhereService.provisionCompanionViaUSB(
+                target: target,
+                adb: adbClient,
+                apkURL: resolvedAPK,
+                token: activeToken
+            )
+            let okMsg = "Installed & provisioned Companion on \(target)."
+            setupWizardCoordinator.setFeedback(status: okMsg, error: nil)
+            statusMessage = okMsg
+        } catch {
+            setupWizardCoordinator.setFeedback(error: error.localizedDescription)
+            errorMessage = error.localizedDescription
+        }
+    }
+
     // MARK: - Helpers
 
     private func connectedSelectedTarget() -> (device: PairedDevice, target: String)? {

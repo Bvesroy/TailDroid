@@ -76,6 +76,11 @@ final class SetupWizardPanelController {
             coordinator: appState.setupWizardCoordinator,
             onComplete: { [weak self] in
                 self?.hide()
+            },
+            onProvisionUSB: { token in
+                Task { @MainActor in
+                    await appState.provisionCompanionViaUSB(token: token)
+                }
             }
         )
 
