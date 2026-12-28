@@ -59,4 +59,11 @@
     <string name="adb_beacon_sent">ADB beacon sent to Mac (port %1$d)</string>
     <string name="adb_beacon_failed">Failed to send ADB beacon</string>
     <string name="adb_open_dev_options">Grant WRITE_SECURE_SETTINGS via ADB or enable Wireless Debugging manually</string>
+
+    <string name="bridge_channel_name">TailDroid Companion Bridge</string>
+    <string name="bridge_channel_desc">Persistent foreground bridge for TailDroid Mac discovery and control</string>
+    <string name="bridge_notification_title">TailDroid Companion Bridge Active</string>
+    <string name="start_persistent_bridge">Start Persistent Bridge</string>
+    <string name="stop_bridge">Stop Bridge</string>
+    <string name="bridge_status_stopped">Bridge: Stopped</string>
 </resources>

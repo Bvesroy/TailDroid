@@ -697,14 +697,46 @@ struct DeviceControlsView: View {
             }
             .disabled(appState.isPerformingAction)
 
-            actionTile(
-                "Auto-Reconnect on Reboot",
-                icon: "bolt.horizontal.circle",
-                info: "Grants WRITE_SECURE_SETTINGS once to TailDroid Companion so Wireless Debugging re-enables automatically after phone reboot."
-            ) {
-                Task { await appState.enableZeroCableRebootReconnect() }
+            HStack(spacing: 6) {
+                actionTile(
+                    "Auto-Reconnect on Reboot",
+                    icon: "bolt.horizontal.circle",
+                    info: "Grants WRITE_SECURE_SETTINGS once to TailDroid Companion so Wireless Debugging re-enables automatically after phone reboot."
+                ) {
+                    Task { await appState.enableZeroCableRebootReconnect() }
+                }
+                .disabled(!isConnected || appState.isPerformingAction)
+
+                Button {
+                    Task { await appState.wakeWirelessADBViaCompanion() }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "antenna.radiowaves.left.and.right")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.accentColor)
+                        Text("Wake ADB via Companion")
+                            .font(.system(size: 11, weight: .medium))
+                            .lineLimit(1)
+                        FeatureInfoBadge(
+                            text: "Sends a wake signal over the Tailscale/LAN Companion Bridge to re-enable Wireless Debugging even when ADB is disconnected.",
+                            size: 9
+                        )
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 8)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.primary.opacity(0.045))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .stroke(Color.primary.opacity(0.08), lineWidth: 0.5)
+                    )
+                }
+                .buttonStyle(.plain)
+                .help("Sends a wake signal over the Tailscale/LAN Companion Bridge to re-enable Wireless Debugging even when ADB is disconnected.")
+                .disabled(appState.isPerformingAction)
             }
-            .disabled(!isConnected || appState.isPerformingAction)
         }
         .padding(10)
         .modernCard()

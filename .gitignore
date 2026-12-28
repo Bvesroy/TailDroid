@@ -1,7 +1,11 @@
 .DS_Store
 .build/
 build/
+.gradle/
 android-mic-helper/build/
+android-companion/.gradle/
+android-companion/build/
+android-companion/app/build/
 *.xcodeproj
 xcuserdata/
 *.xcuserstate

@@ -45,6 +45,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var writeSecureSettingsStatusText: TextView
     private lateinit var autoEnableWirelessAdbSwitch: SwitchCompat
     private lateinit var reconnectAdbButton: Button
+    private lateinit var bridgeStatusText: TextView
+    private lateinit var toggleBridgeButton: Button
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -67,6 +69,7 @@ class MainActivity : AppCompatActivity() {
         refreshHotspotStatus()
         refreshWriteSecureSettingsStatus()
         observeStreamStatus()
+        observeBridgeStatus()
 
         autoEnableWirelessAdbSwitch.setOnCheckedChangeListener { _, _ ->
             saveCurrentSettings()
@@ -74,6 +77,18 @@ class MainActivity : AppCompatActivity() {
 
         reconnectAdbButton.setOnClickListener {
             reconnectAdbAndPingMac()
+        }
+
+        toggleBridgeButton.setOnClickListener {
+            if (BridgeStatusRepository.state.value.isRunning) {
+                startService(CompanionKeepAliveService.stopIntent(this))
+            } else {
+                saveCurrentSettings()
+                ContextCompat.startForegroundService(
+                    this,
+                    CompanionKeepAliveService.startIntent(this)
+                )
+            }
         }
 
         saveButton.setOnClickListener {
@@ -118,6 +133,8 @@ class MainActivity : AppCompatActivity() {
         writeSecureSettingsStatusText = findViewById(R.id.writeSecureSettingsStatusText)
         autoEnableWirelessAdbSwitch = findViewById(R.id.autoEnableWirelessAdbSwitch)
         reconnectAdbButton = findViewById(R.id.reconnectAdbButton)
+        bridgeStatusText = findViewById(R.id.bridgeStatusText)
+        toggleBridgeButton = findViewById(R.id.toggleBridgeButton)
     }
 
     override fun onResume() {
@@ -212,6 +229,19 @@ class MainActivity : AppCompatActivity() {
                     batteryTempText.text = state.batteryTempC?.let {
                         getString(R.string.battery_temp_format, it)
                     } ?: getString(R.string.battery_temp_unknown)
+                }
+            }
+        }
+    }
+
+    private fun observeBridgeStatus() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                BridgeStatusRepository.state.collect { state ->
+                    toggleBridgeButton.setText(
+                        if (state.isRunning) R.string.stop_bridge else R.string.start_persistent_bridge
+                    )
+                    bridgeStatusText.text = state.statusMessage
                 }
             }
         }

@@ -41,6 +41,7 @@ public final class AppState: ObservableObject {
     public let virtualCameraManager = VirtualCameraManager()
     public let anywhereService = TailDroidAnywhereService()
     public let adbBeaconService = ADBBeaconService()
+    public let companionBridgeService = CompanionBridgeService()
 
     @Published public var selectedDeviceID: UUID?
     @Published public var recoveryDeviceID: UUID?
@@ -202,8 +203,21 @@ public final class AppState: ObservableObject {
         refreshLaunchAgentStatus()
         refreshAudioDevices()
         manager.startMonitoring()
-        Task { [adbBeaconService] in
+        Task { [weak self, adbBeaconService, companionBridgeService] in
             await adbBeaconService.start()
+            await companionBridgeService.setCallbacks(
+                onBeaconUpdate: { announcement in
+                    await adbBeaconService.ingestForTesting(announcement)
+                },
+                onURL: { urlString in
+                    guard let url = HandoffService.validateURL(urlString) else { return }
+                    await MainActor.run {
+                        NSWorkspace.shared.open(url)
+                        self?.statusMessage = "Opened \(url.host ?? url.absoluteString) from Companion."
+                    }
+                }
+            )
+            await companionBridgeService.start()
         }
         syncContinuityServices()
         CallNotificationService.shared.requestAuthorizationIfNeeded()
@@ -1541,6 +1555,23 @@ public final class AppState: ObservableObject {
             statusMessage = "Auto-Reconnect on Reboot enabled for \(device.name). Keep Companion Autostart enabled (e.g. on Vivo)."
         } else {
             errorMessage = "Could not enable Auto-Reconnect on Reboot. Install TailDroid Companion and enable Autostart (on Vivo)."
+        }
+    }
+
+    public func wakeWirelessADBViaCompanion() async {
+        clearFeedback()
+        guard let device = selectedDevice else {
+            errorMessage = "No device selected."
+            return
+        }
+        isPerformingAction = true
+        defer { isPerformingAction = false }
+
+        let sent = await companionBridgeService.sendEnableWirelessADB(to: device)
+        if sent {
+            statusMessage = "Sent Wireless ADB wake signal to \(device.name) via Companion Bridge."
+        } else {
+            errorMessage = "Could not reach \(device.name) over Companion Bridge. Ensure TailDroid Companion is running on the phone."
         }
     }
 
