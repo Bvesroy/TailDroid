@@ -207,25 +207,31 @@ public final class ConnectionManager: ObservableObject {
         var candidates: [(mode: ConnectionMode, ip: String, port: Int)] = []
         if let localIP = device.localWiFiIP, !localIP.isEmpty {
             candidates.append((.localWiFi, localIP, device.adbPort))
-        } else {
-            for adbEntry in adbDevices where adbEntry.isWireless && adbEntry.authState == .authorized {
-                let parts = adbEntry.serial.split(separator: ":", maxSplits: 1).map(String.init)
-                guard parts.count == 2,
-                      let port = Int(parts[1]),
-                      NetworkSecurityValidator.isPrivateLANIPv4(parts[0])
-                else { continue }
-                let modelMatches = adbEntry.model == device.model || adbEntry.model == device.name
-                if modelMatches {
-                    candidates.append((.localWiFi, parts[0], port))
-                    break
-                }
+        }
+        // Always check active authorized wireless LAN ADB entries too in case the device
+        // changed Wi-Fi subnets and `device.localWiFiIP` still holds a stale IP.
+        for adbEntry in adbDevices where adbEntry.isWireless && adbEntry.authState == .authorized {
+            let parts = adbEntry.serial.split(separator: ":", maxSplits: 1).map(String.init)
+            guard parts.count == 2,
+                  let port = Int(parts[1]),
+                  NetworkSecurityValidator.isPrivateLANIPv4(parts[0])
+            else { continue }
+            let modelMatches = adbEntry.model == device.model || adbEntry.model == device.name
+            let alreadyQueued = candidates.contains { $0.ip == parts[0] && $0.port == port }
+            if modelMatches && !alreadyQueued {
+                candidates.append((.localWiFi, parts[0], port))
             }
         }
 
-        let resolvedPeer = try? await tailscale.resolvePeer(matching: device)
-        let tailscaleIP = resolvedPeer?.tailscaleIPs.first(where: { ipValidator($0) }) ?? device.tailscaleIP
-        if let tailscaleIP, !tailscaleIP.isEmpty {
-            candidates.append((.tailscale, tailscaleIP, device.adbPort))
+        let tailscaleAvailable = tsStatus?.isRunning != false
+        let resolvedPeer: TailscalePeer? = tailscaleAvailable
+            ? (try? await tailscale.resolvePeer(matching: device))
+            : nil
+        if tailscaleAvailable {
+            let tailscaleIP = resolvedPeer?.tailscaleIPs.first(where: { ipValidator($0) }) ?? device.tailscaleIP
+            if let tailscaleIP, !tailscaleIP.isEmpty {
+                candidates.append((.tailscale, tailscaleIP, device.adbPort))
+            }
         }
 
         guard !candidates.isEmpty else {
