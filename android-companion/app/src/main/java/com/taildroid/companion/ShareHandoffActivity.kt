@@ -1,6 +1,7 @@
 package com.taildroid.companion
 
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.widget.Button
@@ -9,7 +10,16 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.BufferedWriter
+import java.io.OutputStreamWriter
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.time.Instant
+import java.time.format.DateTimeFormatter
 
 class ShareHandoffActivity : AppCompatActivity() {
 
@@ -62,7 +72,9 @@ class ShareHandoffActivity : AppCompatActivity() {
         urlText.text = validUrl
 
         val settings = CompanionConfig.load(this)
-        if (!settings.isConfigured) {
+        val fallbackHost = settings.macHost.trim()
+            .ifBlank { BridgeStatusRepository.state.value.activeMacHost?.trim().orEmpty() }
+        if (!settings.isConfigured && fallbackHost.isBlank()) {
             openSettingsButton.visibility = View.VISIBLE
             showError(getString(R.string.error_unconfigured))
             return
@@ -73,17 +85,38 @@ class ShareHandoffActivity : AppCompatActivity() {
         statusText.text = getString(R.string.sending_handoff)
 
         lifecycleScope.launch {
-            val result = HandoffClient.sendHandoff(
-                macTailscaleIp = settings.macTailscaleIp,
-                sharedSecret = settings.sharedSecret,
-                urlString = validUrl,
-                title = title,
-                sourceApp = referrer?.host
-            )
+            val httpResult = if (settings.isConfigured) {
+                HandoffClient.sendHandoff(
+                    macTailscaleIp = settings.macTailscaleIp,
+                    sharedSecret = settings.sharedSecret,
+                    urlString = validUrl,
+                    title = title,
+                    sourceApp = referrer?.host
+                )
+            } else {
+                Result.failure(IllegalStateException("Handoff HTTP not configured"))
+            }
+
+            if (httpResult.isSuccess) {
+                progressBar.visibility = View.GONE
+                statusText.text = getString(R.string.handoff_success, settings.macTailscaleIp)
+                Toast.makeText(
+                    this@ShareHandoffActivity,
+                    R.string.handoff_success_toast,
+                    Toast.LENGTH_SHORT
+                ).show()
+                return@launch
+            }
+
+            val tcpResult = if (fallbackHost.isNotBlank()) {
+                sendUrlHandoffViaTcpBridge(fallbackHost, validUrl)
+            } else {
+                httpResult
+            }
 
             progressBar.visibility = View.GONE
-            result.onSuccess {
-                statusText.text = getString(R.string.handoff_success, settings.macTailscaleIp)
+            tcpResult.onSuccess {
+                statusText.text = getString(R.string.handoff_success, fallbackHost)
                 Toast.makeText(
                     this@ShareHandoffActivity,
                     R.string.handoff_success_toast,
@@ -94,6 +127,34 @@ class ShareHandoffActivity : AppCompatActivity() {
             }
         }
     }
+
+    private suspend fun sendUrlHandoffViaTcpBridge(host: String, sharedUrl: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                require(host.isNotBlank()) { "No Mac host available for TCP bridge fallback." }
+                val payload = JSONObject().apply {
+                    put("type", "urlHandoff")
+                    put("deviceName", Build.DEVICE)
+                    put("model", Build.MODEL)
+                    put("payload", sharedUrl)
+                    put("timestamp", DateTimeFormatter.ISO_INSTANT.format(Instant.now()))
+                }.toString()
+
+                Socket().use { socket ->
+                    socket.tcpNoDelay = true
+                    socket.connect(
+                        InetSocketAddress(host, CompanionKeepAliveService.BRIDGE_TCP_PORT),
+                        5_000
+                    )
+                    val writer = BufferedWriter(
+                        OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8)
+                    )
+                    writer.write(payload)
+                    writer.newLine()
+                    writer.flush()
+                }
+            }
+        }
 
     private fun showError(message: String) {
         progressBar.visibility = View.GONE

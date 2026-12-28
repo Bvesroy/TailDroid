@@ -197,5 +197,12 @@
             android:layout_marginTop="6dp"
             android:text="@string/start_persistent_bridge" />
 
+        <Button
+            android:id="@+id/sendClipboardButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="@string/send_clipboard_to_mac" />
+
     </LinearLayout>
 </ScrollView>

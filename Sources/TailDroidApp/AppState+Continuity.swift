@@ -173,22 +173,47 @@ extension AppState {
 
     public func sendURLToPhone(_ url: URL, title: String? = nil) async {
         clearFeedback()
-        guard let active = connectedSelectedTarget() else {
+        guard let device = selectedDevice else {
             errorMessage = "Connect a paired Android device first."
             return
         }
 
-        do {
-            try await handoffService.sendToAndroid(
-                url: url,
+        var adbError: Error?
+        if let target = connectionManager.states[device.id]?.activeTarget {
+            do {
+                try await handoffService.sendToAndroid(
+                    url: url,
+                    title: title,
+                    deviceID: device.id,
+                    target: target,
+                    adb: adbClient
+                )
+                statusMessage = "Sent \(url.host ?? url.absoluteString) to \(device.name)."
+                return
+            } catch {
+                adbError = error
+            }
+        }
+
+        guard let validURL = HandoffService.validateURL(url.absoluteString) else {
+            errorMessage = "Only valid http/https URLs can be handed off."
+            return
+        }
+
+        let sentViaBridge = await companionBridgeService.sendURLHandoff(validURL.absoluteString, to: device)
+        if sentViaBridge {
+            let payload = HandoffPayload(
+                urlString: validURL.absoluteString,
                 title: title,
-                deviceID: active.device.id,
-                target: active.target,
-                adb: adbClient
+                direction: .macToAndroid,
+                sourceApp: "TailDroid",
+                deviceID: device.id,
+                timestamp: Date()
             )
-            statusMessage = "Sent \(url.host ?? url.absoluteString) to \(active.device.name)."
-        } catch {
-            errorMessage = error.localizedDescription
+            handoffService.recordIncoming(payload)
+            statusMessage = "Sent URL to \(device.name) via Companion Bridge."
+        } else {
+            errorMessage = adbError?.localizedDescription ?? "Connect a paired Android device first."
         }
     }
 

@@ -66,4 +66,6 @@
     <string name="start_persistent_bridge">Start Persistent Bridge</string>
     <string name="stop_bridge">Stop Bridge</string>
     <string name="bridge_status_stopped">Bridge: Stopped</string>
+    <string name="send_clipboard_to_mac">Send Clipboard to Mac</string>
+    <string name="clipboard_sent_to_mac">Sent clipboard to Mac</string>
 </resources>

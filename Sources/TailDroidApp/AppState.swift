@@ -52,6 +52,7 @@ public final class AppState: ObservableObject {
     @Published public var isGlobalHotkeyEnabled: Bool = true
     @Published public var isAutoClipboardSyncEnabled: Bool = false
     @Published public var autoClipboardSyncEnabled: Bool = false
+    @Published public var isCompanionBridgeOnline: Bool = false
     @Published public var autoOpenDroppedFiles: Bool = true
     @Published public var isScreenAuthRequired: Bool = false
     @Published public var isDialerAlwaysOnTop: Bool = true
@@ -206,12 +207,22 @@ public final class AppState: ObservableObject {
         Task { [weak self, adbBeaconService, companionBridgeService] in
             await adbBeaconService.start()
             await companionBridgeService.setCallbacks(
-                onBeaconUpdate: { announcement in
+                onBeaconUpdate: { [weak self] announcement in
                     await adbBeaconService.ingestForTesting(announcement)
-                },
-                onURL: { urlString in
-                    guard let url = HandoffService.validateURL(urlString) else { return }
                     await MainActor.run {
+                        self?.isCompanionBridgeOnline = true
+                    }
+                },
+                onClipboard: { [weak self] text in
+                    await MainActor.run {
+                        self?.clipboardSyncWatcher.applyRemoteClipboard(text)
+                        self?.isCompanionBridgeOnline = true
+                    }
+                },
+                onURL: { [weak self] urlString in
+                    await MainActor.run {
+                        self?.isCompanionBridgeOnline = true
+                        guard let url = HandoffService.validateURL(urlString) else { return }
                         NSWorkspace.shared.open(url)
                         self?.statusMessage = "Opened \(url.host ?? url.absoluteString) from Companion."
                     }
@@ -1265,12 +1276,39 @@ public final class AppState: ObservableObject {
         }
         isPerformingAction = true
         defer { isPerformingAction = false }
-        do {
-            try await connectionManager.syncClipboardToDevice(deviceID: deviceID, text: text)
-            statusMessage = "Pushed Mac clipboard to phone."
-        } catch {
-            errorMessage = error.localizedDescription
+        let result = await pushClipboardTextWithFallback(text, to: deviceID)
+        if result.sent {
+            statusMessage = result.viaCompanion
+                ? "Pushed Mac clipboard to phone via Companion Bridge."
+                : "Pushed Mac clipboard to phone."
+        } else if let adbError = result.adbError {
+            errorMessage = adbError.localizedDescription
+        } else {
+            errorMessage = "Device is not connected over ADB or Companion Bridge."
         }
+    }
+
+    private func pushClipboardTextWithFallback(
+        _ text: String,
+        to deviceID: UUID
+    ) async -> (sent: Bool, viaCompanion: Bool, adbError: Error?) {
+        var adbError: Error?
+        if connectionManager.states[deviceID]?.isConnected == true {
+            do {
+                try await connectionManager.syncClipboardToDevice(deviceID: deviceID, text: text)
+                return (true, false, nil)
+            } catch {
+                adbError = error
+            }
+        }
+
+        if let device = devices.first(where: { $0.id == deviceID }),
+           await companionBridgeService.sendClipboard(text, to: device) {
+            isCompanionBridgeOnline = true
+            return (true, true, nil)
+        }
+
+        return (false, false, adbError)
     }
 
     public func pullPhoneClipboard(from deviceID: UUID) async {
@@ -1558,6 +1596,14 @@ public final class AppState: ObservableObject {
         }
     }
 
+    public func refreshCompanionBridgeStatus() async {
+        guard let device = selectedDevice else {
+            isCompanionBridgeOnline = false
+            return
+        }
+        isCompanionBridgeOnline = await companionBridgeService.activeSession(for: device) != nil
+    }
+
     public func wakeWirelessADBViaCompanion() async {
         clearFeedback()
         guard let device = selectedDevice else {
@@ -1599,7 +1645,8 @@ public final class AppState: ObservableObject {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 guard !Task.isCancelled, let self else { break }
-                if let device = self.selectedDevice, self.selectedState.isConnected {
+                if let device = self.selectedDevice,
+                   self.selectedState.isConnected || self.isCompanionBridgeOnline {
                     let currentChangeCount = NSPasteboard.general.changeCount
                     if currentChangeCount != self.lastPasteboardChangeCount {
                         self.lastPasteboardChangeCount = currentChangeCount
@@ -1607,9 +1654,10 @@ public final class AppState: ObservableObject {
                            !text.isEmpty,
                            text != self.lastSyncedClipboardText {
                             self.lastSyncedClipboardText = text
-                            try? await self.connectionManager.syncClipboardToDevice(deviceID: device.id, text: text)
+                            _ = await self.pushClipboardTextWithFallback(text, to: device.id)
                         }
-                    } else if let remoteText = try? await self.connectionManager.pullClipboardFromDevice(deviceID: device.id),
+                    } else if self.selectedState.isConnected,
+                              let remoteText = try? await self.connectionManager.pullClipboardFromDevice(deviceID: device.id),
                               !remoteText.isEmpty,
                               remoteText != self.lastSyncedClipboardText,
                               remoteText != NSPasteboard.general.string(forType: .string) {
@@ -1697,7 +1745,7 @@ public final class AppState: ObservableObject {
                     interval: 2.0,
                     onMacClipboardChanged: { [weak self] text in
                         Task { @MainActor [weak self] in
-                            try? await self?.connectionManager.syncClipboardToDevice(deviceID: targetID, text: text)
+                            _ = await self?.pushClipboardTextWithFallback(text, to: targetID)
                         }
                     },
                     pullDeviceClipboard: { [weak self] in

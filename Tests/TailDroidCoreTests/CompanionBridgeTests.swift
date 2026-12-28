@@ -292,4 +292,161 @@ struct CompanionBridgeTests {
         #expect(recorder.clipboards == ["copied-token-123"])
         #expect(recorder.urls == ["https://example.com/handoff"])
     }
+
+    // MARK: - 5. Outbound Fallbacks & Session Updates
+
+    @Test("sendURLHandoff, sendClipboard, and sendEnableWirelessADB return false when no active TCP connection exists")
+    func outboundCommandsReturnFalseWithoutActiveTCPConnection() async {
+        let service = CompanionBridgeService()
+        let device = PairedDevice(
+            serial: "HW-NO-TCP",
+            hardwareSerial: "HW-NO-TCP",
+            name: "Pixel 9",
+            model: "Pixel 9",
+            adbPort: 5555,
+            isPaired: true
+        )
+
+        // No session and no TCP connection
+        #expect(await service.sendURLHandoff("https://tailscale.com", to: device) == false)
+        #expect(await service.sendClipboard("clipboard payload", to: device) == false)
+        #expect(await service.sendEnableWirelessADB(to: device) == false)
+
+        // Even if a session snapshot exists (e.g., from a previous/non-TCP ingest), no active TCP connection exists
+        await service.ingestMessageForTesting(CompanionBridgeMessage(
+            type: .heartbeat,
+            deviceName: "Pixel 9",
+            model: "Pixel 9",
+            localIP: "192.168.1.90",
+            tailscaleIP: "100.64.0.90",
+            adbPort: 38123,
+            payload: nil,
+            timestamp: Date()
+        ))
+
+        #expect(await service.activeSession(for: device, maxAge: 300) != nil)
+        #expect(await service.sendURLHandoff("https://tailscale.com", to: device) == false)
+        #expect(await service.sendClipboard("clipboard payload", to: device) == false)
+        #expect(await service.sendEnableWirelessADB(to: device) == false)
+    }
+
+    @Test("adbPortUpdate updates activeSession with new adbPort, localIP, and tailscaleIP")
+    func adbPortUpdateUpdatesActiveSession() async {
+        let service = CompanionBridgeService()
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let t1 = t0.addingTimeInterval(15)
+
+        let device = PairedDevice(
+            serial: "HW-PORT-UPDATE",
+            hardwareSerial: "HW-PORT-UPDATE",
+            name: "Work Pixel",
+            model: "Pixel 8 Pro",
+            adbPort: 5555,
+            isPaired: true
+        )
+
+        await service.ingestMessageForTesting(CompanionBridgeMessage(
+            type: .heartbeat,
+            deviceName: "Work Pixel",
+            model: "Pixel 8 Pro",
+            localIP: "192.168.1.10",
+            tailscaleIP: "100.64.0.10",
+            adbPort: 37000,
+            payload: nil,
+            timestamp: t0
+        ))
+
+        let initialSession = await service.activeSession(for: device, maxAge: .infinity)
+        #expect(initialSession?.adbPort == 37000)
+        #expect(initialSession?.localIP == "192.168.1.10")
+        #expect(initialSession?.tailscaleIP == "100.64.0.10")
+
+        await service.ingestMessageForTesting(CompanionBridgeMessage(
+            type: .adbPortUpdate,
+            deviceName: "Work Pixel",
+            model: "Pixel 8 Pro",
+            localIP: "192.168.1.42",
+            tailscaleIP: "100.100.100.42",
+            adbPort: 44556,
+            payload: nil,
+            timestamp: t1
+        ))
+
+        let updatedSession = await service.activeSession(for: device, maxAge: .infinity)
+        #expect(updatedSession?.adbPort == 44556)
+        #expect(updatedSession?.localIP == "192.168.1.42")
+        #expect(updatedSession?.tailscaleIP == "100.100.100.42")
+        #expect(updatedSession?.lastSeen == t1)
+    }
+
+    @Test("urlHandoff and clipboardSync invoke onURL and onClipboard with exact payload strings")
+    func urlHandoffAndClipboardSyncInvokeCallbacksWithExactPayloads() async {
+        let service = CompanionBridgeService()
+        let recorder = CallbackRecorder()
+        let now = Date()
+
+        await service.setCallbacks(
+            onBeaconUpdate: { announcement in
+                recorder.recordBeacon(announcement)
+            },
+            onClipboard: { text in
+                recorder.recordClipboard(text)
+            },
+            onURL: { url in
+                recorder.recordURL(url)
+            }
+        )
+
+        let exactURL = "https://example.com/path?foo=bar&baz=1#frag"
+        let exactClipboard = "Line 1\n  Line 2 with spaces & symbols !@#$%"
+
+        await service.ingestMessageForTesting(CompanionBridgeMessage(
+            type: .urlHandoff,
+            deviceName: "Pixel 8",
+            model: "Pixel 8",
+            localIP: "192.168.1.20",
+            tailscaleIP: nil,
+            adbPort: nil,
+            payload: exactURL,
+            timestamp: now
+        ))
+
+        await service.ingestMessageForTesting(CompanionBridgeMessage(
+            type: .clipboardSync,
+            deviceName: "Pixel 8",
+            model: "Pixel 8",
+            localIP: "192.168.1.20",
+            tailscaleIP: nil,
+            adbPort: nil,
+            payload: exactClipboard,
+            timestamp: now
+        ))
+
+        // Empty payloads should not trigger callbacks
+        await service.ingestMessageForTesting(CompanionBridgeMessage(
+            type: .urlHandoff,
+            deviceName: "Pixel 8",
+            model: "Pixel 8",
+            localIP: nil,
+            tailscaleIP: nil,
+            adbPort: nil,
+            payload: "",
+            timestamp: now
+        ))
+
+        await service.ingestMessageForTesting(CompanionBridgeMessage(
+            type: .clipboardSync,
+            deviceName: "Pixel 8",
+            model: "Pixel 8",
+            localIP: nil,
+            tailscaleIP: nil,
+            adbPort: nil,
+            payload: "",
+            timestamp: now
+        ))
+
+        #expect(recorder.urls == [exactURL])
+        #expect(recorder.clipboards == [exactClipboard])
+        #expect(recorder.beaconUpdates.isEmpty)
+    }
 }

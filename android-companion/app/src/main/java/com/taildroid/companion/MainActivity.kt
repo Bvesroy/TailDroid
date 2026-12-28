@@ -47,6 +47,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var reconnectAdbButton: Button
     private lateinit var bridgeStatusText: TextView
     private lateinit var toggleBridgeButton: Button
+    private lateinit var sendClipboardButton: Button
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -89,6 +90,12 @@ class MainActivity : AppCompatActivity() {
                     CompanionKeepAliveService.startIntent(this)
                 )
             }
+        }
+
+        sendClipboardButton.setOnClickListener {
+            saveCurrentSettings()
+            CompanionKeepAliveService.sendClipboardToMac(this)
+            Toast.makeText(this, R.string.clipboard_sent_to_mac, Toast.LENGTH_SHORT).show()
         }
 
         saveButton.setOnClickListener {
@@ -135,6 +142,7 @@ class MainActivity : AppCompatActivity() {
         reconnectAdbButton = findViewById(R.id.reconnectAdbButton)
         bridgeStatusText = findViewById(R.id.bridgeStatusText)
         toggleBridgeButton = findViewById(R.id.toggleBridgeButton)
+        sendClipboardButton = findViewById(R.id.sendClipboardButton)
     }
 
     override fun onResume() {

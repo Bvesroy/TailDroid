@@ -54,6 +54,19 @@ public final class ClipboardSyncWatcher: ObservableObject {
         isRunning = false
     }
 
+    /// Applies clipboard text received from a remote source without echoing it back to Android.
+    public func applyRemoteClipboard(_ text: String) {
+        guard !text.isEmpty, text != lastSyncedText else {
+            return
+        }
+
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        lastPasteboardChangeCount = pasteboard.changeCount
+        lastSyncedText = text
+    }
+
     private func pollOnce(
         onMacClipboardChanged: @MainActor (String) -> Void,
         pullDeviceClipboard: @MainActor () async -> String?

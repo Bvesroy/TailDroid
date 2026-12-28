@@ -736,6 +736,22 @@ struct DeviceControlsView: View {
                 .buttonStyle(.plain)
                 .help("Sends a wake signal over the Tailscale/LAN Companion Bridge to re-enable Wireless Debugging even when ADB is disconnected.")
                 .disabled(appState.isPerformingAction)
+
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(appState.isCompanionBridgeOnline ? Color.green : Color.secondary.opacity(0.6))
+                        .frame(width: 6, height: 6)
+                    Text(appState.isCompanionBridgeOnline ? "Bridge Online" : "Bridge Standby")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(appState.isCompanionBridgeOnline ? Color.green : .secondary)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
+                .background(
+                    Capsule()
+                        .fill(appState.isCompanionBridgeOnline ? Color.green.opacity(0.12) : Color.primary.opacity(0.06))
+                )
             }
         }
         .padding(10)

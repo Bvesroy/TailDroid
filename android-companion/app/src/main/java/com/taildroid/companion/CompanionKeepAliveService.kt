@@ -70,6 +70,7 @@ class CompanionKeepAliveService : Service() {
     companion object {
         const val ACTION_START = "com.taildroid.companion.action.START_BRIDGE"
         const val ACTION_STOP = "com.taildroid.companion.action.STOP_BRIDGE"
+        const val ACTION_SEND_CLIPBOARD = "com.taildroid.companion.action.SEND_CLIPBOARD"
 
         const val BRIDGE_TCP_PORT = 28768
         private const val TAILDROID_NSD_SERVICE_TYPE = "_taildroid._tcp."
@@ -79,17 +80,27 @@ class CompanionKeepAliveService : Service() {
         private const val HEARTBEAT_INTERVAL_MS = 15_000L
         private const val MIN_BACKOFF_MS = 2_000L
         private const val MAX_BACKOFF_MS = 30_000L
+        private const val MAX_CLIPBOARD_BYTES = 64 * 1024
 
         fun startIntent(context: Context): Intent =
             Intent(context, CompanionKeepAliveService::class.java).apply { action = ACTION_START }
 
         fun stopIntent(context: Context): Intent =
             Intent(context, CompanionKeepAliveService::class.java).apply { action = ACTION_STOP }
+
+        fun sendClipboardToMac(context: Context) {
+            val intent = Intent(context, CompanionKeepAliveService::class.java).apply {
+                action = ACTION_SEND_CLIPBOARD
+            }
+            context.startService(intent)
+        }
     }
 
     private val isRunning = AtomicBoolean(false)
     private val discoveredMacHost = AtomicReference<String?>(null)
     private val discoveredServiceName = AtomicReference<String?>(null)
+    private val activeWriter = AtomicReference<BufferedWriter?>(null)
+    private val lastRemoteClipboard = AtomicReference<String?>(null)
     private val writeMutex = Mutex()
 
     private var serviceScope: CoroutineScope? = null
@@ -97,12 +108,23 @@ class CompanionKeepAliveService : Service() {
     private var nsdManager: NsdManager? = null
     private var discoveryListener: NsdManager.DiscoveryListener? = null
     private var activeSocket: Socket? = null
+    private var clipboardManager: ClipboardManager? = null
+
+    private val clipboardListener = ClipboardManager.OnPrimaryClipChangedListener {
+        val text = readPrimaryClipText() ?: return@OnPrimaryClipChangedListener
+        if (text == lastRemoteClipboard.get()) {
+            return@OnPrimaryClipChangedListener
+        }
+        lastRemoteClipboard.set(null)
+        sendClipboardText(text)
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> stopBridgeAndSelf()
+            ACTION_SEND_CLIPBOARD -> handleSendClipboardAction()
             ACTION_START, null -> startBridge()
         }
         return START_STICKY
@@ -137,6 +159,7 @@ class CompanionKeepAliveService : Service() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         serviceScope = scope
 
+        registerClipboardListener()
         startNsdDiscovery()
 
         bridgeJob = scope.launch {
@@ -152,7 +175,9 @@ class CompanionKeepAliveService : Service() {
 
     private fun cleanupResources() {
         isRunning.set(false)
+        unregisterClipboardListener()
         stopNsdDiscovery()
+        activeWriter.set(null)
         runCatching { activeSocket?.close() }
         activeSocket = null
         bridgeJob?.cancel()
@@ -212,6 +237,7 @@ class CompanionKeepAliveService : Service() {
                 val writer = BufferedWriter(
                     OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8)
                 )
+                activeWriter.set(writer)
                 val reader = BufferedReader(
                     InputStreamReader(socket.getInputStream(), Charsets.UTF_8)
                 )
@@ -234,6 +260,7 @@ class CompanionKeepAliveService : Service() {
                     }
                 } finally {
                     heartbeatJob.cancel()
+                    activeWriter.compareAndSet(writer, null)
                 }
             } catch (_: Exception) {
                 // Connection failed or dropped; retry with exponential backoff.
@@ -309,17 +336,109 @@ class CompanionKeepAliveService : Service() {
             }
 
             "clipboardSync" -> {
-                val text = if (json.has("text")) {
-                    json.optString("text", "")
-                } else {
-                    json.optString("content", "")
+                val text = when {
+                    json.has("payload") -> json.optString("payload", "")
+                    json.has("text") -> json.optString("text", "")
+                    else -> json.optString("content", "")
                 }
-                withContext(Dispatchers.Main) {
-                    runCatching {
-                        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        clipboard?.setPrimaryClip(ClipData.newPlainText("TailDroid", text))
+                if (text.isNotEmpty()) {
+                    lastRemoteClipboard.set(text)
+                    withContext(Dispatchers.Main) {
+                        runCatching {
+                            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            clipboard?.setPrimaryClip(ClipData.newPlainText("TailDroid", text))
+                        }
                     }
                 }
+            }
+        }
+    }
+
+    private fun registerClipboardListener() {
+        if (clipboardManager != null) return
+        val manager = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        clipboardManager = manager
+        runCatching { manager.addPrimaryClipChangedListener(clipboardListener) }
+    }
+
+    private fun unregisterClipboardListener() {
+        val manager = clipboardManager ?: return
+        runCatching { manager.removePrimaryClipChangedListener(clipboardListener) }
+        clipboardManager = null
+    }
+
+    private fun readPrimaryClipText(): String? {
+        val manager = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return null
+        val clip = manager.primaryClip ?: return null
+        if (clip.itemCount <= 0) return null
+        val text = clip.getItemAt(0).coerceToText(this)?.toString() ?: return null
+        if (text.isBlank()) return null
+        if (text.toByteArray(Charsets.UTF_8).size > MAX_CLIPBOARD_BYTES) return null
+        return text
+    }
+
+    private fun handleSendClipboardAction() {
+        val text = readPrimaryClipText()
+        if (text == null) {
+            if (!isRunning.get()) {
+                stopSelf()
+            }
+            return
+        }
+        sendClipboardText(text, stopWhenDoneIfNotRunning = true)
+    }
+
+    private fun sendClipboardText(text: String, stopWhenDoneIfNotRunning: Boolean = false) {
+        val payload = JSONObject().apply {
+            put("type", "clipboardSync")
+            put("deviceName", Build.DEVICE)
+            put("model", Build.MODEL)
+            put("payload", text)
+            put("timestamp", DateTimeFormatter.ISO_INSTANT.format(Instant.now()))
+        }.toString()
+
+        val existingScope = serviceScope
+        if (existingScope != null && isRunning.get()) {
+            existingScope.launch {
+                val writer = activeWriter.get()
+                if (writer != null) {
+                    runCatching {
+                        writeMutex.withLock {
+                            writer.write(payload)
+                            writer.newLine()
+                            writer.flush()
+                        }
+                    }
+                } else {
+                    sendOneShotTcpLine(payload)
+                }
+            }
+        } else {
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                try {
+                    sendOneShotTcpLine(payload)
+                } finally {
+                    if (stopWhenDoneIfNotRunning && !isRunning.get()) {
+                        stopSelf()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun sendOneShotTcpLine(payload: String) {
+        val targetHost = resolveTargetHost()
+        if (targetHost.isBlank()) return
+        runCatching {
+            Socket().use { socket ->
+                socket.tcpNoDelay = true
+                socket.connect(InetSocketAddress(targetHost, BRIDGE_TCP_PORT), CONNECT_TIMEOUT_MS)
+                val writer = BufferedWriter(
+                    OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8)
+                )
+                writer.write(payload)
+                writer.newLine()
+                writer.flush()
             }
         }
     }
