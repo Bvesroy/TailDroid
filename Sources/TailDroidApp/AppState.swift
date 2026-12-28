@@ -40,6 +40,7 @@ public final class AppState: ObservableObject {
     public let cameraStreamManager = CameraStreamManager()
     public let virtualCameraManager = VirtualCameraManager()
     public let anywhereService = TailDroidAnywhereService()
+    public let adbBeaconService = ADBBeaconService()
 
     @Published public var selectedDeviceID: UUID?
     @Published public var recoveryDeviceID: UUID?
@@ -109,7 +110,8 @@ public final class AppState: ObservableObject {
             tailscale: tailscale,
             scrcpy: scrcpy,
             store: store,
-            networkMonitor: monitor
+            networkMonitor: monitor,
+            beaconService: adbBeaconService
         )
         let wizard = SetupWizardCoordinator(
             adb: adb,
@@ -200,6 +202,9 @@ public final class AppState: ObservableObject {
         refreshLaunchAgentStatus()
         refreshAudioDevices()
         manager.startMonitoring()
+        Task { [adbBeaconService] in
+            await adbBeaconService.start()
+        }
         syncContinuityServices()
         CallNotificationService.shared.requestAuthorizationIfNeeded()
         startIncomingCallPolling()
@@ -1519,6 +1524,23 @@ public final class AppState: ObservableObject {
             statusMessage = "ADB server restarted."
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    public func enableZeroCableRebootReconnect() async {
+        clearFeedback()
+        guard let device = selectedDevice else {
+            errorMessage = "No device selected."
+            return
+        }
+        isPerformingAction = true
+        defer { isPerformingAction = false }
+
+        let granted = await connectionManager.grantCompanionAutoReconnect(deviceID: device.id)
+        if granted {
+            statusMessage = "Auto-Reconnect on Reboot enabled for \(device.name). Keep Companion Autostart enabled (e.g. on Vivo)."
+        } else {
+            errorMessage = "Could not enable Auto-Reconnect on Reboot. Install TailDroid Companion and enable Autostart (on Vivo)."
         }
     }
 

@@ -20,6 +20,7 @@ public final class ConnectionManager: ObservableObject {
     private let backoffScheduler: BackoffScheduler
     private let healthCheckInterval: TimeInterval
     private let ipValidator: @Sendable (String) -> Bool
+    private let beaconService: ADBBeaconService?
 
     private var inFlightConnections: Set<UUID> = []
     private var activeTargets: [UUID: (mode: ConnectionMode, target: String)] = [:]
@@ -40,7 +41,8 @@ public final class ConnectionManager: ObservableObject {
         networkMonitor: any NetworkMonitoring,
         backoffScheduler: BackoffScheduler = BackoffScheduler(),
         healthCheckInterval: TimeInterval = 15.0,
-        ipValidator: (@Sendable (String) -> Bool)? = nil
+        ipValidator: (@Sendable (String) -> Bool)? = nil,
+        beaconService: ADBBeaconService? = nil
     ) {
         self.adb = adb
         self.tailscale = tailscale
@@ -50,6 +52,7 @@ public final class ConnectionManager: ObservableObject {
         self.backoffScheduler = backoffScheduler
         self.healthCheckInterval = max(1.0, healthCheckInterval)
         self.ipValidator = ipValidator ?? Self.isAllowedPrivateOrTailscaleIP
+        self.beaconService = beaconService
 
         let loaded = (try? store.loadDevices()) ?? []
         self.devices = loaded
@@ -204,9 +207,18 @@ public final class ConnectionManager: ObservableObject {
         }
 
         // 2. Priority: Local Wi-Fi & 3. Priority: Tailscale
+        let beaconEndpoint = await beaconService?.latestEndpoint(for: device)
+        let mdnsServices = (try? await adb.listMdnsServices()) ?? []
+
         var candidates: [(mode: ConnectionMode, ip: String, port: Int)] = []
         if let localIP = device.localWiFiIP, !localIP.isEmpty {
             candidates.append((.localWiFi, localIP, device.adbPort))
+        }
+        if let beaconEndpoint,
+           let beaconLocalIP = beaconEndpoint.localIP,
+           !beaconLocalIP.isEmpty,
+           !candidates.contains(where: { $0.ip == beaconLocalIP && $0.port == beaconEndpoint.adbPort }) {
+            candidates.append((.localWiFi, beaconLocalIP, beaconEndpoint.adbPort))
         }
         // Always check active authorized wireless LAN ADB entries too in case the device
         // changed Wi-Fi subnets and `device.localWiFiIP` still holds a stale IP.
@@ -222,6 +234,11 @@ public final class ConnectionManager: ObservableObject {
                 candidates.append((.localWiFi, parts[0], port))
             }
         }
+        for svc in mdnsServices where svc.isTLSConnect && NetworkSecurityValidator.isPrivateLANIPv4(svc.host) {
+            if !candidates.contains(where: { $0.ip == svc.host && $0.port == svc.port }) {
+                candidates.append((.localWiFi, svc.host, svc.port))
+            }
+        }
 
         let tailscaleAvailable = tsStatus?.isRunning != false
         let resolvedPeer: TailscalePeer? = tailscaleAvailable
@@ -231,6 +248,12 @@ public final class ConnectionManager: ObservableObject {
             let tailscaleIP = resolvedPeer?.tailscaleIPs.first(where: { ipValidator($0) }) ?? device.tailscaleIP
             if let tailscaleIP, !tailscaleIP.isEmpty {
                 candidates.append((.tailscale, tailscaleIP, device.adbPort))
+            }
+            if let beaconEndpoint,
+               let tsIP = beaconEndpoint.tailscaleIP,
+               !tsIP.isEmpty,
+               !candidates.contains(where: { $0.ip == tsIP && $0.port == beaconEndpoint.adbPort }) {
+                candidates.append((.tailscale, tsIP, beaconEndpoint.adbPort))
             }
         }
 
@@ -453,6 +476,23 @@ public final class ConnectionManager: ObservableObject {
     public func installAPK(deviceID: UUID, apkURL: URL) async throws {
         let target = try activeTarget(for: deviceID)
         try await adb.installAPK(target: target, apkURL: apkURL)
+    }
+
+    /// Grants `WRITE_SECURE_SETTINGS` to the TailDroid Companion app and enables Wireless Debugging.
+    public func grantCompanionAutoReconnect(
+        deviceID: UUID,
+        packageName: String = "com.taildroid.companion"
+    ) async -> Bool {
+        guard let target = activeTargets[deviceID]?.target else {
+            return false
+        }
+        do {
+            try await adb.grantWriteSecureSettings(target: target, packageName: packageName)
+            try await adb.setWirelessDebuggingEnabled(target: target, enabled: true)
+            return true
+        } catch {
+            return false
+        }
     }
 
     public func restartADBServer() async throws {

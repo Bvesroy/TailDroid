@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import TailDroidCore
 
@@ -79,6 +80,7 @@ public struct SetupWizardView: View {
         .onDisappear {
             form.isAutoPolling = false
             coordinator.stopPolling()
+            coordinator.stopWirelessQRPairingSession()
         }
         .onChange(of: coordinator.currentStep) { _, newStep in
             form.stepOverride = nil
@@ -88,6 +90,9 @@ public struct SetupWizardView: View {
             } else {
                 form.isAutoPolling = false
                 coordinator.stopPolling()
+            }
+            if newStep != .wirelessPairing {
+                coordinator.stopWirelessQRPairingSession()
             }
             if newStep == .configureWirelessADB, form.wirelessHost.isEmpty,
                let ip = coordinator.selectedTailscalePeer?.tailscaleIPs.first {
@@ -589,39 +594,142 @@ public struct SetupWizardView: View {
                 }
             } else {
                 GroupBox("Option B: Android 11+ Wireless Debugging") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("On your phone: Settings → Developer options → Wireless debugging → Pair device with pairing code.")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 12) {
+                        Picker("Wireless Method", selection: $form.wirelessSubMode) {
+                            ForEach(WirelessPairingSubMode.allCases) { subMode in
+                                Text(subMode.title).tag(subMode)
+                            }
+                        }
+                        .pickerStyle(.segmented)
 
-                        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
-                            GridRow {
-                                Text("Host / IP:")
-                                TextField("100.64.x.x", text: $form.wirelessHost)
-                                    .textFieldStyle(.roundedBorder)
+                        if form.wirelessSubMode == .qrCode {
+                            HStack(alignment: .center, spacing: 14) {
+                                if let payload = coordinator.wirelessQRPayload,
+                                   let cgImage = TailDroidAnywhereService.generateQRCodeCGImage(from: payload.qrString) {
+                                    Image(nsImage: NSImage(
+                                        cgImage: cgImage,
+                                        size: NSSize(width: cgImage.width, height: cgImage.height)
+                                    ))
+                                    .interpolation(.none)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(width: 132, height: 132)
+                                    .padding(8)
+                                    .background(Color.white, in: RoundedRectangle(cornerRadius: 10))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10)
+                                            .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
+                                    )
+                                } else {
+                                    RoundedRectangle(cornerRadius: 10)
+                                        .fill(Color.secondary.opacity(0.1))
+                                        .frame(width: 148, height: 148)
+                                        .overlay {
+                                            ProgressView()
+                                        }
+                                }
+
+                                VStack(alignment: .leading, spacing: 10) {
+                                    Text("On phone: Developer Options → Wireless debugging → Pair device with QR code")
+                                        .font(.callout)
+                                        .foregroundStyle(.secondary)
+
+                                    if coordinator.isListeningForQRPair {
+                                        HStack(spacing: 8) {
+                                            ProgressView()
+                                                .controlSize(.small)
+                                            Text("Waiting for phone to scan QR...")
+                                                .font(.caption.weight(.medium))
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+
+                                    Button("New QR Code") {
+                                        coordinator.startWirelessQRPairingSession()
+                                    }
+                                    .buttonStyle(.bordered)
+                                }
                             }
-                            GridRow {
-                                Text("Pairing Port:")
-                                TextField("37123", text: $form.wirelessPairingPortText)
-                                    .textFieldStyle(.roundedBorder)
-                                    .frame(width: 110)
+                        } else {
+                            Text("On your phone: Settings → Developer options → Wireless debugging → Pair device with pairing code.")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+
+                            HStack(spacing: 8) {
+                                Button {
+                                    Task { await coordinator.refreshMdnsEndpoints() }
+                                } label: {
+                                    Label("Scan Wi-Fi", systemImage: "wifi")
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+
+                                if coordinator.discoveredMdnsConnectEndpoints.isEmpty {
+                                    Text("Discover `_adb-tls-connect._tcp` on local Wi-Fi")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                } else {
+                                    ScrollView(.horizontal, showsIndicators: false) {
+                                        HStack(spacing: 6) {
+                                            ForEach(coordinator.discoveredMdnsConnectEndpoints, id: \.self) { endpoint in
+                                                Button {
+                                                    form.wirelessHost = endpoint.host
+                                                    form.wirelessADBPortText = String(endpoint.port)
+                                                } label: {
+                                                    Text("\(endpoint.host):\(endpoint.port)")
+                                                        .font(.caption.monospaced())
+                                                }
+                                                .buttonStyle(.borderedProminent)
+                                                .controlSize(.small)
+                                            }
+                                        }
+                                    }
+                                }
                             }
-                            GridRow {
-                                Text("6-Digit Code:")
-                                TextField("123456", text: $form.wirelessPairingCode)
-                                    .textFieldStyle(.roundedBorder)
-                                    .frame(width: 110)
-                            }
-                            GridRow {
-                                Text("Connect Port:")
-                                TextField("5555", text: $form.wirelessADBPortText)
-                                    .textFieldStyle(.roundedBorder)
-                                    .frame(width: 110)
+
+                            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
+                                GridRow {
+                                    Text("Host / IP:")
+                                    TextField("100.64.x.x", text: $form.wirelessHost)
+                                        .textFieldStyle(.roundedBorder)
+                                }
+                                GridRow {
+                                    Text("Pairing Port:")
+                                    TextField("37123", text: $form.wirelessPairingPortText)
+                                        .textFieldStyle(.roundedBorder)
+                                        .frame(width: 110)
+                                }
+                                GridRow {
+                                    Text("6-Digit Code:")
+                                    TextField("123456", text: $form.wirelessPairingCode)
+                                        .textFieldStyle(.roundedBorder)
+                                        .frame(width: 110)
+                                }
+                                GridRow {
+                                    Text("Connect Port:")
+                                    TextField("5555", text: $form.wirelessADBPortText)
+                                        .textFieldStyle(.roundedBorder)
+                                        .frame(width: 110)
+                                }
                             }
                         }
                     }
                     .padding(8)
                 }
+            }
+        }
+        .onChange(of: form.pairingMode) { _, newMode in
+            if newMode == .wirelessCode && form.wirelessSubMode == .qrCode {
+                coordinator.startWirelessQRPairingSession()
+            } else {
+                coordinator.stopWirelessQRPairingSession()
+            }
+        }
+        .onChange(of: form.wirelessSubMode) { _, newSubMode in
+            if form.pairingMode == .wirelessCode && newSubMode == .qrCode {
+                coordinator.startWirelessQRPairingSession()
+            } else {
+                coordinator.stopWirelessQRPairingSession()
             }
         }
     }
@@ -1039,6 +1147,7 @@ private final class SetupWizardFormState: ObservableObject {
     @Published var stepOverride: SetupWizardStep?
     @Published var manualTailscaleIP: String = ""
     @Published var pairingMode: WirelessPairingMode = .usbTCPIP
+    @Published var wirelessSubMode: WirelessPairingSubMode = .manualCode
     @Published var tcpipPortText: String = "5555"
     @Published var wirelessHost: String = ""
     @Published var wirelessPairingPortText: String = ""
@@ -1059,6 +1168,20 @@ private enum WirelessPairingMode: String, CaseIterable, Identifiable {
         switch self {
         case .usbTCPIP: return "USB TCP/IP (Recommended)"
         case .wirelessCode: return "Android 11+ Pairing Code"
+        }
+    }
+}
+
+private enum WirelessPairingSubMode: String, CaseIterable, Identifiable {
+    case manualCode
+    case qrCode
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .manualCode: return "Manual Code"
+        case .qrCode: return "Scan QR Code"
         }
     }
 }

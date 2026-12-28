@@ -154,5 +154,34 @@
             android:layout_marginTop="8dp"
             android:text="@string/refresh_hotspot" />
 
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:text="@string/label_zero_cable_reconnect"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/writeSecureSettingsStatusText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="@string/write_secure_settings_denied" />
+
+        <androidx.appcompat.widget.SwitchCompat
+            android:id="@+id/autoEnableWirelessAdbSwitch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:checked="true"
+            android:text="@string/toggle_auto_enable_wireless_adb" />
+
+        <Button
+            android:id="@+id/reconnectAdbButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="@string/reconnect_adb_ping_mac" />
+
     </LinearLayout>
 </ScrollView>

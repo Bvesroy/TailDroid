@@ -86,6 +86,105 @@ public struct ADBClient: ADBServicing, Sendable {
         return devices
     }
 
+    public func listMdnsServices() async throws -> [ADBMdnsService] {
+        do {
+            let result = try await runADB(["mdns", "services"], timeout: 5)
+            let combined = "\(result.stdout)\n\(result.stderr)".lowercased()
+            if combined.contains("mdns daemon unavailable") && result.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return []
+            }
+            return Self.parseMdnsServicesOutput(result.stdout)
+        } catch {
+            return []
+        }
+    }
+
+    /// Parses the output of `adb mdns services` into `ADBMdnsService` entries.
+    public static func parseMdnsServicesOutput(_ output: String) -> [ADBMdnsService] {
+        var services: [ADBMdnsService] = []
+
+        for rawLine in output.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.isEmpty { continue }
+            let lower = line.lowercased()
+            if lower.hasPrefix("list of discovered") || lower.contains("mdns daemon unavailable") {
+                continue
+            }
+
+            let tokens = line.split(whereSeparator: \.isWhitespace).map(String.init)
+            guard tokens.count >= 3 else { continue }
+
+            let endpointToken = tokens[tokens.count - 1]
+            guard let colonIndex = endpointToken.lastIndex(of: ":") else { continue }
+            let host = String(endpointToken[..<colonIndex]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let portString = String(endpointToken[endpointToken.index(after: colonIndex)...])
+            guard !host.isEmpty,
+                  let port = Int(portString),
+                  (1...65535).contains(port) else {
+                continue
+            }
+
+            let serviceType = tokens.first(where: { $0.contains("_adb-tls-") }) ?? tokens[tokens.count - 2]
+            let serviceName = tokens[0]
+            guard !serviceName.isEmpty, !serviceType.isEmpty else { continue }
+
+            services.append(
+                ADBMdnsService(
+                    serviceName: serviceName,
+                    serviceType: serviceType,
+                    host: host,
+                    port: port
+                )
+            )
+        }
+
+        return services
+    }
+
+    public func grantWriteSecureSettings(target: String, packageName: String) async throws {
+        let validPackage = try validatedPackageName(packageName)
+        let result = try await runADB([
+            "-s", target, "shell", "pm", "grant", validPackage,
+            "android.permission.WRITE_SECURE_SETTINGS"
+        ])
+        if !result.succeeded {
+            throw mappedADBError(
+                target: target,
+                command: "shell pm grant \(validPackage) android.permission.WRITE_SECURE_SETTINGS",
+                result: result
+            )
+        }
+    }
+
+    public func setWirelessDebuggingEnabled(target: String, enabled: Bool) async throws {
+        let value = enabled ? "1" : "0"
+        let result = try await runADB([
+            "-s", target, "shell", "settings", "put", "global", "adb_wifi_enabled", value
+        ])
+        if !result.succeeded {
+            throw mappedADBError(
+                target: target,
+                command: "shell settings put global adb_wifi_enabled \(value)",
+                result: result
+            )
+        }
+    }
+
+    public func hasWriteSecureSettings(target: String, packageName: String) async throws -> Bool {
+        let validPackage = try validatedPackageName(packageName)
+        let result = try await runADB([
+            "-s", target, "shell", "dumpsys", "package", validPackage
+        ])
+        if !result.succeeded {
+            throw mappedADBError(
+                target: target,
+                command: "shell dumpsys package \(validPackage)",
+                result: result
+            )
+        }
+        return result.stdout.contains("WRITE_SECURE_SETTINGS: granted=true")
+    }
+
     public func checkAuthState(target: String) async throws -> ADBAuthState {
         let devices = try await listDevices()
         return devices.first(where: { $0.serial == target })?.authState ?? .notFound
@@ -951,6 +1050,20 @@ public struct ADBClient: ADBServicing, Sendable {
         let out = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         if !out.isEmpty { return out }
         return "exit code \(result.exitCode)"
+    }
+
+    private func validatedPackageName(_ packageName: String) throws -> String {
+        let trimmed = packageName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isValid = !trimmed.isEmpty && trimmed.allSatisfy { char in
+            char.isASCII && (char.isLetter || char.isNumber || char == "." || char == "_")
+        }
+        guard isValid else {
+            throw TailDroidError.invalidInput(
+                field: "packageName",
+                reason: "Package name must contain only alphanumeric characters, dots, or underscores."
+            )
+        }
+        return trimmed
     }
 
     func mappedADBError(

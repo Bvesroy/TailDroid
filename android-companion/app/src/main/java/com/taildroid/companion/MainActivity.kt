@@ -2,12 +2,14 @@ package com.taildroid.companion
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.widget.Button
 import android.widget.EditText
 import android.widget.RadioButton
@@ -16,10 +18,12 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
@@ -38,6 +42,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var hotspotStatusText: TextView
     private lateinit var streamStatusText: TextView
     private lateinit var batteryTempText: TextView
+    private lateinit var writeSecureSettingsStatusText: TextView
+    private lateinit var autoEnableWirelessAdbSwitch: SwitchCompat
+    private lateinit var reconnectAdbButton: Button
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -58,7 +65,16 @@ class MainActivity : AppCompatActivity() {
         bindViews()
         loadSavedSettings()
         refreshHotspotStatus()
+        refreshWriteSecureSettingsStatus()
         observeStreamStatus()
+
+        autoEnableWirelessAdbSwitch.setOnCheckedChangeListener { _, _ ->
+            saveCurrentSettings()
+        }
+
+        reconnectAdbButton.setOnClickListener {
+            reconnectAdbAndPingMac()
+        }
 
         saveButton.setOnClickListener {
             saveCurrentSettings()
@@ -99,6 +115,14 @@ class MainActivity : AppCompatActivity() {
         hotspotStatusText = findViewById(R.id.hotspotStatusText)
         streamStatusText = findViewById(R.id.streamStatusText)
         batteryTempText = findViewById(R.id.batteryTempText)
+        writeSecureSettingsStatusText = findViewById(R.id.writeSecureSettingsStatusText)
+        autoEnableWirelessAdbSwitch = findViewById(R.id.autoEnableWirelessAdbSwitch)
+        reconnectAdbButton = findViewById(R.id.reconnectAdbButton)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshWriteSecureSettingsStatus()
     }
 
     private fun loadSavedSettings() {
@@ -115,6 +139,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             profile720Radio.isChecked = true
         }
+        autoEnableWirelessAdbSwitch.isChecked = settings.autoEnableWirelessAdb
     }
 
     private fun saveCurrentSettings() {
@@ -134,7 +159,8 @@ class MainActivity : AppCompatActivity() {
                 macTailscaleIp = macIpInput.text.toString().trim(),
                 sharedSecret = secretInput.text.toString().trim(),
                 cameraLens = lens,
-                cameraProfile = profile
+                cameraProfile = profile,
+                autoEnableWirelessAdb = autoEnableWirelessAdbSwitch.isChecked
             )
         )
     }
@@ -194,6 +220,51 @@ class MainActivity : AppCompatActivity() {
     private fun refreshHotspotStatus() {
         val status = queryHotspotStatus()
         hotspotStatusText.text = status
+    }
+
+    private fun refreshWriteSecureSettingsStatus() {
+        val granted = AdbBeaconSender.hasWriteSecureSettings(this)
+        writeSecureSettingsStatusText.setText(
+            if (granted) R.string.write_secure_settings_granted
+            else R.string.write_secure_settings_denied
+        )
+    }
+
+    private fun reconnectAdbAndPingMac() {
+        saveCurrentSettings()
+        val settings = CompanionConfig.load(this)
+        val hasPermission = AdbBeaconSender.hasWriteSecureSettings(this)
+        val wasEnabled = AdbBeaconSender.isWirelessDebuggingEnabled(this)
+
+        if (hasPermission) {
+            AdbBeaconSender.enableWirelessDebugging(this, true)
+        } else {
+            Toast.makeText(this, R.string.adb_open_dev_options, Toast.LENGTH_LONG).show()
+            runCatching {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+            }
+            if (!wasEnabled) {
+                return
+            }
+        }
+
+        lifecycleScope.launch {
+            if (hasPermission && !wasEnabled) {
+                delay(800L)
+            }
+            val port = AdbBeaconSender.discoverAdbTlsPort(this@MainActivity) ?: 5555
+            val sent = AdbBeaconSender.sendBeaconToMac(
+                this@MainActivity,
+                settings.macHost,
+                port
+            )
+            Toast.makeText(
+                this@MainActivity,
+                if (sent) getString(R.string.adb_beacon_sent, port)
+                else getString(R.string.adb_beacon_failed),
+                Toast.LENGTH_SHORT
+            ).show()
+        }
     }
 
     private fun queryHotspotStatus(): String {

@@ -45,4 +45,18 @@
     <string name="notification_channel_name">TailDroid Webcam</string>
     <string name="notification_channel_desc">Foreground service notification for active TailDroid webcam streaming</string>
     <string name="notification_title_camera_active">TailDroid Camera Active</string>
+
+    <string name="tile_wireless_adb_label">Wireless ADB</string>
+    <string name="tile_wireless_adb_on">Active</string>
+    <string name="tile_wireless_adb_off">Off</string>
+    <string name="tile_wireless_adb_setup">Tap to enable</string>
+
+    <string name="label_zero_cable_reconnect">Zero-Cable Auto-Reconnect</string>
+    <string name="write_secure_settings_granted">WRITE_SECURE_SETTINGS: Granted (auto-enable ready)</string>
+    <string name="write_secure_settings_denied">WRITE_SECURE_SETTINGS: Not granted — run adb shell pm grant com.taildroid.companion android.permission.WRITE_SECURE_SETTINGS</string>
+    <string name="toggle_auto_enable_wireless_adb">Auto-enable Wireless ADB on boot</string>
+    <string name="reconnect_adb_ping_mac">Reconnect ADB &amp; Ping Mac</string>
+    <string name="adb_beacon_sent">ADB beacon sent to Mac (port %1$d)</string>
+    <string name="adb_beacon_failed">Failed to send ADB beacon</string>
+    <string name="adb_open_dev_options">Grant WRITE_SECURE_SETTINGS via ADB or enable Wireless Debugging manually</string>
 </resources>

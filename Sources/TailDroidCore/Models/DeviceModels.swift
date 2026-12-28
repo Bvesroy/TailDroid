@@ -109,6 +109,51 @@ public struct ADBDeviceInfo: Sendable, Codable, Equatable, Hashable, Identifiabl
     }
 }
 
+/// Discovered mDNS ADB service entry reported by `adb mdns services`.
+public struct ADBMdnsService: Sendable, Codable, Equatable, Hashable {
+    public let serviceName: String
+    public let serviceType: String
+    public let host: String
+    public let port: Int
+
+    public var isTLSConnect: Bool { serviceType.contains("adb-tls-connect") }
+    public var isTLSPairing: Bool { serviceType.contains("adb-tls-pairing") }
+
+    public init(serviceName: String, serviceType: String, host: String, port: Int) {
+        self.serviceName = serviceName
+        self.serviceType = serviceType
+        self.host = host
+        self.port = port
+    }
+}
+
+/// QR code payload for Android Wireless Debugging pairing (`WIFI:T:ADB;S:...;P:...;;`).
+public struct ADBWirelessQRPayload: Sendable, Equatable {
+    public let serviceName: String
+    public let password: String
+
+    public var qrString: String { "WIFI:T:ADB;S:\(serviceName);P:\(password);;" }
+
+    public init(serviceName: String, password: String) {
+        self.serviceName = serviceName
+        self.password = password
+    }
+
+    public static func random(prefix: String = "studio") -> ADBWirelessQRPayload {
+        let filteredPrefix = String(prefix.filter {
+            $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_")
+        })
+        let safePrefix = filteredPrefix.isEmpty ? "studio" : filteredPrefix
+        let shortHex = String(format: "%06x", UInt32.random(in: 0...0xFFFFFF))
+        let alphabet = Array("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+        let password = String((0..<8).map { _ in alphabet[Int.random(in: 0..<alphabet.count)] })
+        return ADBWirelessQRPayload(
+            serviceName: "\(safePrefix)-\(shortHex)",
+            password: password
+        )
+    }
+}
+
 /// Hardware video codec used by `scrcpy`.
 public enum VideoCodec: String, Sendable, Codable, Equatable, Hashable, CaseIterable {
     case h264

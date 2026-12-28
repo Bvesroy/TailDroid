@@ -696,6 +696,15 @@ struct DeviceControlsView: View {
                 }
             }
             .disabled(appState.isPerformingAction)
+
+            actionTile(
+                "Auto-Reconnect on Reboot",
+                icon: "bolt.horizontal.circle",
+                info: "Grants WRITE_SECURE_SETTINGS once to TailDroid Companion so Wireless Debugging re-enables automatically after phone reboot."
+            ) {
+                Task { await appState.enableZeroCableRebootReconnect() }
+            }
+            .disabled(!isConnected || appState.isPerformingAction)
         }
         .padding(10)
         .modernCard()

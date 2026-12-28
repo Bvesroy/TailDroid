@@ -36,10 +36,14 @@ data class CompanionSettings(
     val macTailscaleIp: String = "",
     val sharedSecret: String = "",
     val cameraLens: CameraLens = CameraLens.REAR,
-    val cameraProfile: CameraProfile = CameraProfile.P720_30
+    val cameraProfile: CameraProfile = CameraProfile.P720_30,
+    val autoEnableWirelessAdb: Boolean = true
 ) {
     val isConfigured: Boolean
         get() = macTailscaleIp.isNotBlank() && sharedSecret.isNotBlank()
+
+    val macHost: String
+        get() = macTailscaleIp
 }
 
 object CompanionConfig {
@@ -48,9 +52,11 @@ object CompanionConfig {
     private const val KEY_SHARED_SECRET = "shared_secret"
     private const val KEY_CAMERA_LENS = "camera_lens"
     private const val KEY_CAMERA_PROFILE = "camera_profile"
+    private const val KEY_AUTO_ENABLE_WIRELESS_ADB = "auto_enable_wireless_adb"
 
     const val HANDOFF_TCP_PORT = 28766
     const val CAMERA_UDP_PORT = 28767
+    const val ADB_BEACON_UDP_PORT = 28767
 
     fun load(context: Context): CompanionSettings {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -58,7 +64,8 @@ object CompanionConfig {
             macTailscaleIp = prefs.getString(KEY_MAC_IP, "")?.trim().orEmpty(),
             sharedSecret = prefs.getString(KEY_SHARED_SECRET, "")?.trim().orEmpty(),
             cameraLens = CameraLens.fromKey(prefs.getString(KEY_CAMERA_LENS, null)),
-            cameraProfile = CameraProfile.fromKey(prefs.getString(KEY_CAMERA_PROFILE, null))
+            cameraProfile = CameraProfile.fromKey(prefs.getString(KEY_CAMERA_PROFILE, null)),
+            autoEnableWirelessAdb = prefs.getBoolean(KEY_AUTO_ENABLE_WIRELESS_ADB, true)
         )
     }
 
@@ -69,6 +76,7 @@ object CompanionConfig {
             .putString(KEY_SHARED_SECRET, settings.sharedSecret.trim())
             .putString(KEY_CAMERA_LENS, settings.cameraLens.key)
             .putString(KEY_CAMERA_PROFILE, settings.cameraProfile.key)
+            .putBoolean(KEY_AUTO_ENABLE_WIRELESS_ADB, settings.autoEnableWirelessAdb)
             .apply()
     }
 }

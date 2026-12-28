@@ -64,6 +64,10 @@ public protocol ADBServicing: Sendable {
     func forceStopPackage(target: String, packageName: String) async throws
     func fetchLogcat(target: String, lines: Int) async throws -> String
     func openRemoteFile(target: String, remotePath: String) async throws
+    func listMdnsServices() async throws -> [ADBMdnsService]
+    func grantWriteSecureSettings(target: String, packageName: String) async throws
+    func setWirelessDebuggingEnabled(target: String, enabled: Bool) async throws
+    func hasWriteSecureSettings(target: String, packageName: String) async throws -> Bool
 }
 
 public extension ADBServicing {
@@ -112,6 +116,14 @@ public extension ADBServicing {
     func fetchLogcat(target: String, lines: Int) async throws -> String { "" }
 
     func openRemoteFile(target: String, remotePath: String) async throws {}
+
+    func listMdnsServices() async throws -> [ADBMdnsService] { [] }
+
+    func grantWriteSecureSettings(target: String, packageName: String) async throws {}
+
+    func setWirelessDebuggingEnabled(target: String, enabled: Bool) async throws {}
+
+    func hasWriteSecureSettings(target: String, packageName: String) async throws -> Bool { false }
 }
 
 /// Interface to the local Tailscale daemon for peer discovery and reachability checks.

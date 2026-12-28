@@ -29,6 +29,9 @@ public final class SetupWizardCoordinator: ObservableObject {
     @Published public private(set) var wirelessTarget: String?
     @Published public private(set) var savedDevice: PairedDevice?
     @Published public private(set) var isUSBPresent: Bool = false
+    @Published public private(set) var wirelessQRPayload: ADBWirelessQRPayload?
+    @Published public private(set) var isListeningForQRPair: Bool = false
+    @Published public private(set) var discoveredMdnsConnectEndpoints: [ADBMdnsService] = []
 
     private let adb: any ADBServicing
     private let tailscale: any TailscaleServicing
@@ -38,6 +41,7 @@ public final class SetupWizardCoordinator: ObservableObject {
     private let ipValidator: @Sendable (String) -> Bool
 
     private var pollingTask: Task<Void, Never>?
+    private var qrPairingTask: Task<Void, Never>?
 
     public init(
         adb: any ADBServicing,
@@ -57,11 +61,13 @@ public final class SetupWizardCoordinator: ObservableObject {
 
     deinit {
         pollingTask?.cancel()
+        qrPairingTask?.cancel()
     }
 
     /// Resets the wizard back to step 1 (`detectUSB`).
     public func reset() {
         stopPolling()
+        stopWirelessQRPairingSession()
         currentStep = .detectUSB
         isBusy = false
         statusMessage = "Connect your Android device via USB and enable USB Debugging."
@@ -77,6 +83,9 @@ public final class SetupWizardCoordinator: ObservableObject {
         wirelessTarget = nil
         savedDevice = nil
         isUSBPresent = false
+        wirelessQRPayload = nil
+        isListeningForQRPair = false
+        discoveredMdnsConnectEndpoints = []
     }
 
     /// Stops any active USB polling loop.
@@ -233,6 +242,7 @@ public final class SetupWizardCoordinator: ObservableObject {
 
         do {
             try await adb.enableTCPIP(serial: usb.serial, port: port)
+            await grantCompanionPermissionsIfInstalled(target: usb.serial)
             adbPort = port
             statusMessage = "Enabled ADB over TCP/IP on port \(port)."
             currentStep = .configureWirelessADB
@@ -241,6 +251,89 @@ public final class SetupWizardCoordinator: ObservableObject {
             errorMessage = error.localizedDescription
             return false
         }
+    }
+
+    /// Queries mDNS for `_adb-tls-connect._tcp` services on private LAN IPs.
+    public func refreshMdnsEndpoints() async {
+        do {
+            let services = try await adb.listMdnsServices()
+            discoveredMdnsConnectEndpoints = services.filter {
+                $0.isTLSConnect && NetworkSecurityValidator.isPrivateLANIPv4($0.host)
+            }
+        } catch {
+            discoveredMdnsConnectEndpoints = []
+        }
+    }
+
+    /// Starts a 60-second QR code Wireless Debugging pairing session, polling mDNS for `_adb-tls-pairing._tcp`.
+    public func startWirelessQRPairingSession() {
+        stopWirelessQRPairingSession()
+        let payload = ADBWirelessQRPayload.random()
+        wirelessQRPayload = payload
+        isListeningForQRPair = true
+        errorMessage = nil
+        statusMessage = "Scan the QR code in Android Wireless Debugging to pair."
+
+        qrPairingTask = Task { [weak self] in
+            guard let self else { return }
+            let maxAttempts = 60
+            for _ in 0..<maxAttempts {
+                if Task.isCancelled { break }
+                do {
+                    let services = try await self.adb.listMdnsServices()
+                    let pairingServices = services.filter { $0.isTLSPairing }
+                    let matchedService = pairingServices.first(where: { $0.serviceName == payload.serviceName })
+                        ?? (pairingServices.count == 1 ? pairingServices.first : nil)
+
+                    if let svc = matchedService {
+                        try await self.adb.pair(host: svc.host, port: svc.port, code: payload.password)
+                        let postPairServices = (try? await self.adb.listMdnsServices()) ?? []
+                        self.discoveredMdnsConnectEndpoints = postPairServices.filter {
+                            $0.isTLSConnect && NetworkSecurityValidator.isPrivateLANIPv4($0.host)
+                        }
+                        if let connectSvc = postPairServices.first(where: { $0.isTLSConnect && $0.host == svc.host }) {
+                            self.adbPort = connectSvc.port
+                            self.wirelessTarget = "\(connectSvc.host):\(connectSvc.port)"
+                        }
+                        self.isListeningForQRPair = false
+                        self.qrPairingTask = nil
+                        self.statusMessage = "Wireless QR pairing succeeded."
+                        self.currentStep = .configureWirelessADB
+                        return
+                    }
+                } catch {
+                    if !Task.isCancelled {
+                        self.errorMessage = error.localizedDescription
+                        self.isListeningForQRPair = false
+                        self.qrPairingTask = nil
+                    }
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+
+            if !Task.isCancelled {
+                self.isListeningForQRPair = false
+                self.qrPairingTask = nil
+                self.statusMessage = "QR pairing timed out. Regenerate the QR code or use Manual Code."
+            }
+        }
+    }
+
+    /// Cancels any active Wireless Debugging QR pairing polling task.
+    public func stopWirelessQRPairingSession() {
+        qrPairingTask?.cancel()
+        qrPairingTask = nil
+        isListeningForQRPair = false
+    }
+
+    private func grantCompanionPermissionsIfInstalled(target: String) async {
+        guard let packages = try? await adb.listInstalledPackages(target: target),
+              packages.contains("com.taildroid.companion") else {
+            return
+        }
+        try? await adb.grantWriteSecureSettings(target: target, packageName: "com.taildroid.companion")
+        try? await adb.setWirelessDebuggingEnabled(target: target, enabled: true)
     }
 
     /// Pairs using Android 11+ Wireless Debugging (`adb pair <host>:<pairingPort> <code>`).
@@ -456,6 +549,9 @@ public final class SetupWizardCoordinator: ObservableObject {
 
         device.isPaired = true
         do {
+            if let usbSerial = detectedUSBDevice?.serial {
+                await grantCompanionPermissionsIfInstalled(target: usbSerial)
+            }
             if let connectionManager {
                 try await connectionManager.registerPairedDevice(
                     device,
