@@ -737,6 +737,36 @@ struct DeviceControlsView: View {
                 .help("Sends a wake signal over the Tailscale/LAN Companion Bridge to re-enable Wireless Debugging even when ADB is disconnected.")
                 .disabled(appState.isPerformingAction)
 
+                Button {
+                    Task { await appState.checkAndInstallCompanionUpdate() }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.down.circle")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(Color.accentColor)
+                        Text("Update Companion")
+                            .font(.system(size: 11, weight: .medium))
+                            .lineLimit(1)
+                        FeatureInfoBadge(
+                            text: "Downloads the latest TailDroid Companion APK from your hosted Vercel/GitHub release hub and installs it with all permissions granted.",
+                            size: 9
+                        )
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 8)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.primary.opacity(0.045))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .stroke(Color.primary.opacity(0.08), lineWidth: 0.5)
+                    )
+                }
+                .buttonStyle(.plain)
+                .help("Downloads the latest TailDroid Companion APK from your hosted Vercel/GitHub release hub and installs it with all permissions granted.")
+                .disabled(appState.isPerformingAction)
+
                 HStack(spacing: 4) {
                     Circle()
                         .fill(appState.isCompanionBridgeOnline ? Color.green : Color.secondary.opacity(0.6))

@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0a0d14" />
+  <title>TailDroid Companion Hub</title>
+  <style>
+    :root {
+      --bg: #0a0d14;
+      --surface: #121722;
+      --surface-elevated: #182030;
+      --border: rgba(255, 255, 255, 0.08);
+      --text: #f3f6fc;
+      --muted: #9aa5b8;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --accent-glow: rgba(59, 130, 246, 0.25);
+      --success: #22c55e;
+      --radius: 16px;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: radial-gradient(circle at top center, #131c2e 0%, var(--bg) 55%);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.5;
+      padding: 24px 16px 48px;
+      display: flex;
+      justify-content: center;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 540px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .hero {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 28px 22px;
+      text-align: center;
+      box-shadow: 0 20px 45px rgba(0, 0, 0, 0.4);
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(59, 130, 246, 0.12);
+      border: 1px solid rgba(59, 130, 246, 0.3);
+      color: #93c5fd;
+      font-size: 0.8rem;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 999px;
+      margin-bottom: 16px;
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--success);
+      box-shadow: 0 0 8px var(--success);
+    }
+
+    h1 {
+      font-size: 1.75rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      margin-bottom: 10px;
+    }
+
+    .subtitle {
+      color: var(--muted);
+      font-size: 0.96rem;
+      margin-bottom: 24px;
+    }
+
+    .cta {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      width: 100%;
+      background: var(--accent);
+      color: #ffffff;
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 1rem;
+      padding: 15px 20px;
+      border-radius: 12px;
+      box-shadow: 0 8px 24px var(--accent-glow);
+      transition: background 0.15s ease, transform 0.15s ease;
+    }
+
+    .cta:hover {
+      background: var(--accent-hover);
+    }
+
+    .cta:active {
+      transform: scale(0.985);
+    }
+
+    .meta-row {
+      margin-top: 14px;
+      font-size: 0.8rem;
+      color: var(--muted);
+      display: flex;
+      justify-content: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .meta-row a {
+      color: #93c5fd;
+      text-decoration: none;
+    }
+
+    .meta-row a:hover {
+      text-decoration: underline;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 22px;
+    }
+
+    .card h2 {
+      font-size: 1.05rem;
+      font-weight: 600;
+      margin-bottom: 16px;
+    }
+
+    .steps {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .step {
+      display: flex;
+      gap: 14px;
+      align-items: flex-start;
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+    }
+
+    .step-num {
+      flex-shrink: 0;
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      background: rgba(59, 130, 246, 0.18);
+      color: #93c5fd;
+      font-weight: 700;
+      font-size: 0.85rem;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .step-title {
+      font-weight: 600;
+      font-size: 0.95rem;
+      margin-bottom: 3px;
+    }
+
+    .step-desc {
+      font-size: 0.86rem;
+      color: var(--muted);
+    }
+
+    footer {
+      text-align: center;
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <section class="hero">
+      <div class="badge" id="version-badge">
+        <span class="dot" aria-hidden="true"></span>
+        <span id="version-text">Loading latest release...</span>
+      </div>
+      <h1>TailDroid Companion Hub</h1>
+      <p class="subtitle">
+        Install the Android companion app to enable seamless clipboard sync, camera &amp; mic handoff, and Tailscale continuity with your Mac.
+      </p>
+      <a
+        id="download-btn"
+        class="cta"
+        href="https://github.com/Bvesroy/TailDroid/releases/download/companion-latest/taildroid-companion.apk"
+      >
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+          <polyline points="7 10 12 15 17 10" />
+          <line x1="12" y1="15" x2="12" y2="3" />
+        </svg>
+        Download Companion APK
+      </a>
+      <div class="meta-row">
+        <span id="updated-text">Android 8.0+ (API 26)</span>
+        <span>&middot;</span>
+        <a id="repo-link" href="https://github.com/Bvesroy/TailDroid" target="_blank" rel="noopener noreferrer">GitHub Repository</a>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="setup-heading">
+      <h2 id="setup-heading">3-Step Setup Guide</h2>
+      <ol class="steps">
+        <li class="step">
+          <div class="step-num">1</div>
+          <div>
+            <div class="step-title">Download &amp; Install APK</div>
+            <div class="step-desc">Tap the download button above and open the APK. Allow installing from your browser if Android prompts you.</div>
+          </div>
+        </li>
+        <li class="step">
+          <div class="step-num">2</div>
+          <div>
+            <div class="step-title">Grant Continuity Permissions</div>
+            <div class="step-desc">Launch TailDroid Companion and enable background service, camera, and microphone permissions when requested.</div>
+          </div>
+        </li>
+        <li class="step">
+          <div class="step-num">3</div>
+          <div>
+            <div class="step-title">Connect to Your Mac</div>
+            <div class="step-desc">Ensure both devices are on the same Tailscale network or connected via USB ADB, then open TailDroid on your Mac.</div>
+          </div>
+        </li>
+      </ol>
+    </section>
+
+    <footer>
+      TailDroid OTA Distribution &middot; Powered by GitHub Releases &amp; Vercel
+    </footer>
+  </main>
+
+  <script>
+    (async function loadManifest() {
+      const versionText = document.getElementById("version-text");
+      const downloadBtn = document.getElementById("download-btn");
+      const updatedText = document.getElementById("updated-text");
+      const repoLink = document.getElementById("repo-link");
+
+      try {
+        const res = await fetch("/api/manifest", { cache: "no-store" });
+        if (!res.ok) throw new Error("Manifest request failed");
+        const data = await res.json();
+
+        const ver = data.companionVersionName || "1.2.0";
+        const code = data.companionVersionCode ?? 2;
+        versionText.textContent = `v${ver} (Build ${code})`;
+
+        if (data.apkUrl) {
+          downloadBtn.href = data.apkUrl;
+        }
+        if (data.repoUrl) {
+          repoLink.href = data.repoUrl;
+        }
+        if (data.updatedAt) {
+          const parsed = new Date(data.updatedAt);
+          if (!Number.isNaN(parsed.getTime())) {
+            updatedText.textContent = `Updated ${parsed.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`;
+          }
+        }
+      } catch {
+        versionText.textContent = "v1.2.0 (Latest)";
+      }
+    })();
+  </script>
+</body>
+</html>

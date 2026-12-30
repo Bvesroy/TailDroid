@@ -210,9 +210,10 @@ struct TailDroidAnywhereTests {
             token: token
         )
 
-        #expect(runner.runCalls.count == 2)
-        #expect(runner.runCalls[0].arguments == ["-s", "PIXEL9", "install", "-r", tempAPK.path])
+        #expect(runner.runCalls.count == 7)
+        #expect(runner.runCalls[0].arguments == ["-s", "PIXEL9", "install", "-r", "-g", tempAPK.path])
         #expect(runner.runCalls[1].arguments.contains("com.taildroid.companion/.MainActivity"))
         #expect(runner.runCalls[1].arguments.contains(token.toPairingURI()))
+        #expect(runner.runCalls[2].arguments.contains("android.permission.WRITE_SECURE_SETTINGS"))
     }
 }

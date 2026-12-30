@@ -1,0 +1,57 @@
+name: Companion APK Release
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "android-companion/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Build Companion Debug APK
+        working-directory: android-companion
+        run: |
+          if [ -x "./gradlew" ]; then
+            ./gradlew assembleDebug
+          else
+            gradle assembleDebug
+          fi
+
+      - name: Prepare APK artifact
+        run: |
+          cp android-companion/app/build/outputs/apk/debug/app-debug.apk taildroid-companion.apk
+          ls -lh taildroid-companion.apk
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: companion-latest
+          name: TailDroid Companion (Latest)
+          files: taildroid-companion.apk
+          prerelease: false
+          make_latest: "true"

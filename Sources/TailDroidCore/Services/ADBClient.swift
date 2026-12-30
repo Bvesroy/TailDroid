@@ -156,6 +156,64 @@ public struct ADBClient: ADBServicing, Sendable {
         }
     }
 
+    public func grantAllCompanionPermissions(target: String, packageName: String) async throws {
+        let validPackage = try validatedPackageName(packageName)
+
+        let bestEffortCommands: [[String]] = [
+            ["-s", target, "shell", "pm", "grant", validPackage, "android.permission.WRITE_SECURE_SETTINGS"],
+            ["-s", target, "shell", "dumpsys", "deviceidle", "whitelist", "+\(validPackage)"],
+            ["-s", target, "shell", "appops", "set", validPackage, "RUN_IN_BACKGROUND", "allow"],
+            ["-s", target, "shell", "appops", "set", validPackage, "RUN_ANY_IN_BACKGROUND", "allow"]
+        ]
+
+        for args in bestEffortCommands {
+            let result = try await runADB(args)
+            if !result.succeeded {
+                try throwIfDisconnected(
+                    target: target,
+                    command: args.dropFirst(2).joined(separator: " "),
+                    result: result
+                )
+            }
+        }
+
+        let fgArgs = [
+            "-s", target, "shell", "am", "start-foreground-service",
+            "-n", "\(validPackage)/.CompanionKeepAliveService"
+        ]
+        let fgResult = try await runADB(fgArgs)
+        let fgOutputLower = "\(fgResult.stdout) \(fgResult.stderr)".lowercased()
+        if !fgResult.succeeded || fgOutputLower.contains("error:") {
+            try throwIfDisconnected(
+                target: target,
+                command: "shell am start-foreground-service -n \(validPackage)/.CompanionKeepAliveService",
+                result: fgResult
+            )
+            let legacyArgs = [
+                "-s", target, "shell", "am", "startservice",
+                "-n", "\(validPackage)/.CompanionKeepAliveService"
+            ]
+            let legacyResult = try await runADB(legacyArgs)
+            if !legacyResult.succeeded {
+                try throwIfDisconnected(
+                    target: target,
+                    command: "shell am startservice -n \(validPackage)/.CompanionKeepAliveService",
+                    result: legacyResult
+                )
+            }
+        }
+    }
+
+    private func throwIfDisconnected(target: String, command: String, result: ProcessResult) throws {
+        let error = mappedADBError(target: target, command: command, result: result)
+        switch error {
+        case .adbDeviceNotFound, .adbDeviceOffline, .adbUnauthorized:
+            throw error
+        default:
+            break
+        }
+    }
+
     public func setWirelessDebuggingEnabled(target: String, enabled: Bool) async throws {
         let value = enabled ? "1" : "0"
         let result = try await runADB([
@@ -461,13 +519,13 @@ public struct ADBClient: ADBServicing, Sendable {
         }
 
         let result = try await runADB(
-            ["-s", target, "install", "-r", apkURL.path],
+            ["-s", target, "install", "-r", "-g", apkURL.path],
             timeout: 120
         )
         let stdoutLower = result.stdout.lowercased()
         guard result.succeeded, stdoutLower.contains("success") else {
             throw TailDroidError.adbCommandFailed(
-                command: "install -r",
+                command: "install -r -g",
                 stderr: nonEmptyDetail(result)
             )
         }

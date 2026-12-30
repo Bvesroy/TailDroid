@@ -178,7 +178,23 @@ public final class TailDroidAnywhereService: ObservableObject {
     private var receiveTask: Task<Void, Never>?
 
     private static let maxLogEntries = 100
+    public static let companionPackage = "com.taildroid.companion"
     private static let companionComponent = "com.taildroid.companion/.MainActivity"
+
+    /// Returns candidate filesystem locations where the companion APK may be found.
+    public static func defaultCompanionAPKSearchPaths() -> [URL] {
+        var paths: [URL] = []
+        if let bundleAPK = Bundle.main.resourceURL?.appendingPathComponent("taildroid-companion.apk") {
+            paths.append(bundleAPK)
+        }
+        let appSupportAPK = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/TailDroid/taildroid-companion.apk")
+        paths.append(appSupportAPK)
+        let devAPK = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            .appendingPathComponent("android-companion/app/build/outputs/apk/debug/app-debug.apk")
+        paths.append(devAPK)
+        return paths
+    }
 
     public init(
         userDefaults: UserDefaults = .standard,
@@ -276,6 +292,10 @@ public final class TailDroidAnywhereService: ObservableObject {
                 result: launchResult
             )
         }
+        try? await adb.grantAllCompanionPermissions(
+            target: target,
+            packageName: Self.companionPackage
+        )
         appendLog("USB companion provisioning completed for \(target).")
     }
 

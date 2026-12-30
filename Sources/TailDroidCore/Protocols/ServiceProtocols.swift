@@ -66,6 +66,7 @@ public protocol ADBServicing: Sendable {
     func openRemoteFile(target: String, remotePath: String) async throws
     func listMdnsServices() async throws -> [ADBMdnsService]
     func grantWriteSecureSettings(target: String, packageName: String) async throws
+    func grantAllCompanionPermissions(target: String, packageName: String) async throws
     func setWirelessDebuggingEnabled(target: String, enabled: Bool) async throws
     func hasWriteSecureSettings(target: String, packageName: String) async throws -> Bool
 }
@@ -120,6 +121,8 @@ public extension ADBServicing {
     func listMdnsServices() async throws -> [ADBMdnsService] { [] }
 
     func grantWriteSecureSettings(target: String, packageName: String) async throws {}
+
+    func grantAllCompanionPermissions(target: String, packageName: String) async throws {}
 
     func setWirelessDebuggingEnabled(target: String, enabled: Bool) async throws {}
 

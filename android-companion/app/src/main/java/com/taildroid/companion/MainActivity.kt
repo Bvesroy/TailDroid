@@ -6,10 +6,12 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.RadioButton
@@ -48,6 +50,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var bridgeStatusText: TextView
     private lateinit var toggleBridgeButton: Button
     private lateinit var sendClipboardButton: Button
+    private lateinit var checkUpdateButton: Button
+    private lateinit var updateStatusText: TextView
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -71,6 +75,13 @@ class MainActivity : AppCompatActivity() {
         refreshWriteSecureSettingsStatus()
         observeStreamStatus()
         observeBridgeStatus()
+
+        if (intent?.getBooleanExtra("auto_start_bridge", false) == true) {
+            ContextCompat.startForegroundService(
+                this,
+                CompanionKeepAliveService.startIntent(this)
+            )
+        }
 
         autoEnableWirelessAdbSwitch.setOnCheckedChangeListener { _, _ ->
             saveCurrentSettings()
@@ -96,6 +107,10 @@ class MainActivity : AppCompatActivity() {
             saveCurrentSettings()
             CompanionKeepAliveService.sendClipboardToMac(this)
             Toast.makeText(this, R.string.clipboard_sent_to_mac, Toast.LENGTH_SHORT).show()
+        }
+
+        checkUpdateButton.setOnClickListener {
+            checkForAppUpdate()
         }
 
         saveButton.setOnClickListener {
@@ -143,6 +158,8 @@ class MainActivity : AppCompatActivity() {
         bridgeStatusText = findViewById(R.id.bridgeStatusText)
         toggleBridgeButton = findViewById(R.id.toggleBridgeButton)
         sendClipboardButton = findViewById(R.id.sendClipboardButton)
+        checkUpdateButton = findViewById(R.id.checkUpdateButton)
+        updateStatusText = findViewById(R.id.updateStatusText)
     }
 
     override fun onResume() {
@@ -302,6 +319,38 @@ class MainActivity : AppCompatActivity() {
                 else getString(R.string.adb_beacon_failed),
                 Toast.LENGTH_SHORT
             ).show()
+        }
+    }
+
+    private fun checkForAppUpdate() {
+        checkUpdateButton.isEnabled = false
+        updateStatusText.visibility = View.VISIBLE
+        updateStatusText.setText(R.string.update_checking)
+
+        lifecycleScope.launch {
+            val result = UpdateChecker.checkForUpdate(this@MainActivity)
+            checkUpdateButton.isEnabled = true
+            when (result) {
+                is UpdateCheckResult.UpToDate -> {
+                    updateStatusText.setText(R.string.update_up_to_date)
+                    Toast.makeText(this@MainActivity, R.string.update_up_to_date, Toast.LENGTH_SHORT).show()
+                }
+                is UpdateCheckResult.UpdateAvailable -> {
+                    updateStatusText.text = getString(R.string.update_available, result.versionName)
+                    runCatching {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(result.apkUrl)))
+                    }.onFailure {
+                        Toast.makeText(
+                            this@MainActivity,
+                            R.string.update_open_browser_failed,
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+                is UpdateCheckResult.Error -> {
+                    updateStatusText.text = getString(R.string.update_error, result.message)
+                }
+            }
         }
     }
 

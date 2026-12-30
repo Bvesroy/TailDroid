@@ -325,13 +325,13 @@ extension AppState {
                 return
             }
 
-            let candidateURLs: [URL?] = [
-                Bundle.main.url(forResource: "taildroid-companion", withExtension: "apk"),
-                URL(fileURLWithPath: "/Users/bves/Developer/Projects/projects/TailDroid/Resources/taildroid-companion.apk"),
-                URL(fileURLWithPath: "/Users/bves/Developer/Projects/projects/TailDroid/android-companion/app/build/outputs/apk/debug/app-debug.apk")
-            ]
+            var apkURL = TailDroidAnywhereService.defaultCompanionAPKSearchPaths()
+                .first { FileManager.default.fileExists(atPath: $0.path) }
 
-            var apkURL = candidateURLs.compactMap { $0 }.first { FileManager.default.fileExists(atPath: $0.path) }
+            if apkURL == nil {
+                apkURL = try? await downloadLatestCompanionAPK().apkURL
+            }
+
             if apkURL == nil {
                 let panel = NSOpenPanel()
                 panel.canChooseFiles = true
@@ -369,7 +369,45 @@ extension AppState {
         }
     }
 
+    public func checkAndInstallCompanionUpdate() async {
+        clearFeedback()
+        isPerformingAction = true
+        defer { isPerformingAction = false }
+
+        do {
+            let (manifest, downloadedAPK) = try await downloadLatestCompanionAPK()
+            let devices = (try? await adbClient.listDevices()) ?? []
+            let target = connectedSelectedTarget()?.target
+                ?? devices.first(where: { $0.authState == .authorized })?.serial
+
+            if let target {
+                try await adbClient.installAPK(target: target, apkURL: downloadedAPK)
+                try await adbClient.grantAllCompanionPermissions(
+                    target: target,
+                    packageName: TailDroidAnywhereService.companionPackage
+                )
+                statusMessage = "Updated Companion to v\(manifest.companionVersionName) on \(target) with all permissions granted."
+            } else {
+                statusMessage = "Downloaded Companion v\(manifest.companionVersionName) to \(downloadedAPK.path). Connect a device via ADB to install."
+            }
+        } catch {
+            errorMessage = "Companion update failed: \(error.localizedDescription)"
+        }
+    }
+
     // MARK: - Helpers
+
+    private func downloadLatestCompanionAPK() async throws -> (manifest: CompanionReleaseManifest, apkURL: URL) {
+        let updateService = CompanionUpdateService()
+        let manifest = try await updateService.fetchLatestManifest()
+        let destinationURL = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/TailDroid/taildroid-companion.apk")
+        let downloadedURL = try await updateService.downloadCompanionAPK(
+            from: manifest.apkUrl,
+            to: destinationURL
+        )
+        return (manifest, downloadedURL)
+    }
 
     private func connectedSelectedTarget() -> (device: PairedDevice, target: String)? {
         guard let device = selectedDevice,

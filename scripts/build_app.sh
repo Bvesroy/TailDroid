@@ -48,6 +48,9 @@ fi
 if [[ -f "${PROJECT_ROOT}/Resources/taildroid-mic.dex" ]]; then
     cp "${PROJECT_ROOT}/Resources/taildroid-mic.dex" "${RESOURCES_DIR}/taildroid-mic.dex"
 fi
+if [[ -f "${PROJECT_ROOT}/Resources/taildroid-companion.apk" ]]; then
+    cp "${PROJECT_ROOT}/Resources/taildroid-companion.apk" "${RESOURCES_DIR}/taildroid-companion.apk"
+fi
 
 echo "==> Ad-hoc code signing ${APP_BUNDLE}..."
 codesign --force --deep --sign - "${APP_BUNDLE}"

@@ -136,7 +136,7 @@ final class Phase1FeatureTests {
             ProcessResult(exitCode: 0, stdout: "Performing Streamed Install\nSuccess\n", stderr: "")
         }
         try await adb.installAPK(target: target, apkURL: validAPK)
-        #expect(runner.runCalls.last?.arguments == ["-s", target, "install", "-r", validAPK.path])
+        #expect(runner.runCalls.last?.arguments == ["-s", target, "install", "-r", "-g", validAPK.path])
         #expect(runner.runCalls.last?.timeout == 120)
 
         // Throws adbCommandFailed on install failure output

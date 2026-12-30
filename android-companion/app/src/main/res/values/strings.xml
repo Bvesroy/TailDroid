@@ -68,4 +68,11 @@
     <string name="bridge_status_stopped">Bridge: Stopped</string>
     <string name="send_clipboard_to_mac">Send Clipboard to Mac</string>
     <string name="clipboard_sent_to_mac">Sent clipboard to Mac</string>
+
+    <string name="check_for_app_update">Check for App Update</string>
+    <string name="update_checking">Checking for updates…</string>
+    <string name="update_up_to_date">App is up to date</string>
+    <string name="update_available">Update available: v%1$s</string>
+    <string name="update_error">Update check failed: %1$s</string>
+    <string name="update_open_browser_failed">Unable to open browser for update URL</string>
 </resources>
