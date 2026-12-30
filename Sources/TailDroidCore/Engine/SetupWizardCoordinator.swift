@@ -26,6 +26,7 @@ public final class SetupWizardCoordinator: ObservableObject {
     @Published public var selectedTailscalePeer: TailscalePeer?
     @Published public var adbPort: Int = 5555
     @Published public var preferences: DisplayPreferences = .default
+    @Published public var installCompanionFallback: Bool = false
     @Published public private(set) var wirelessTarget: String?
     @Published public private(set) var savedDevice: PairedDevice?
     @Published public private(set) var isUSBPresent: Bool = false
@@ -80,6 +81,7 @@ public final class SetupWizardCoordinator: ObservableObject {
         selectedTailscalePeer = nil
         adbPort = 5555
         preferences = .default
+        installCompanionFallback = false
         wirelessTarget = nil
         savedDevice = nil
         isUSBPresent = false
@@ -242,7 +244,9 @@ public final class SetupWizardCoordinator: ObservableObject {
 
         do {
             try await adb.enableTCPIP(serial: usb.serial, port: port)
-            await grantCompanionPermissionsIfInstalled(target: usb.serial)
+            if installCompanionFallback {
+                _ = await installAndGrantCompanionIfRequested(target: usb.serial)
+            }
             adbPort = port
             statusMessage = "Enabled ADB over TCP/IP on port \(port)."
             currentStep = .configureWirelessADB
@@ -327,13 +331,33 @@ public final class SetupWizardCoordinator: ObservableObject {
         isListeningForQRPair = false
     }
 
-    private func grantCompanionPermissionsIfInstalled(target: String) async {
-        guard let packages = try? await adb.listInstalledPackages(target: target),
-              packages.contains("com.taildroid.companion") else {
-            return
+    /// Installs (if needed) and grants permissions to `com.taildroid.companion` only when
+    /// `installCompanionFallback` is enabled. Never throws or blocks standard pairing;
+    /// returns a non-fatal status note if installation was skipped or failed.
+    private func installAndGrantCompanionIfRequested(target: String) async -> String? {
+        guard installCompanionFallback else { return nil }
+
+        let companionPackage = TailDroidAnywhereService.companionPackage
+        let installedPackages = (try? await adb.listInstalledPackages(target: target)) ?? []
+
+        if !installedPackages.contains(companionPackage) {
+            let candidateURL = TailDroidAnywhereService.defaultCompanionAPKSearchPaths()
+                .first { FileManager.default.fileExists(atPath: $0.path) }
+
+            guard let apkURL = candidateURL else {
+                return "Optional Companion APK not found — skipped"
+            }
+
+            do {
+                try await adb.installAPK(target: target, apkURL: apkURL)
+            } catch {
+                return "Optional Companion install skipped (\(error.localizedDescription))"
+            }
         }
-        try? await adb.grantWriteSecureSettings(target: target, packageName: "com.taildroid.companion")
+
+        try? await adb.grantWriteSecureSettings(target: target, packageName: companionPackage)
         try? await adb.setWirelessDebuggingEnabled(target: target, enabled: true)
+        return nil
     }
 
     /// Pairs using Android 11+ Wireless Debugging (`adb pair <host>:<pairingPort> <code>`).
@@ -549,8 +573,10 @@ public final class SetupWizardCoordinator: ObservableObject {
 
         device.isPaired = true
         do {
-            if let usbSerial = detectedUSBDevice?.serial {
-                await grantCompanionPermissionsIfInstalled(target: usbSerial)
+            var companionNote: String?
+            if installCompanionFallback,
+               let target = (isUSBPresent ? detectedUSBDevice?.serial : nil) ?? wirelessTarget ?? detectedUSBDevice?.serial {
+                companionNote = await installAndGrantCompanionIfRequested(target: target)
             }
             if let connectionManager {
                 try await connectionManager.registerPairedDevice(
@@ -563,7 +589,11 @@ public final class SetupWizardCoordinator: ObservableObject {
             }
             savedDevice = device
             currentStep = .complete
-            statusMessage = "\(device.name) is paired and ready."
+            if let companionNote {
+                statusMessage = "\(device.name) is paired and ready. (\(companionNote))"
+            } else {
+                statusMessage = "\(device.name) is paired and ready."
+            }
             return device
         } catch {
             errorMessage = error.localizedDescription

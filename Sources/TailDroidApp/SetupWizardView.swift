@@ -818,7 +818,46 @@ public struct SetupWizardView: View {
                 }
                 .padding(8)
             }
+
+            companionFallbackToggleCard
         }
+    }
+
+    private var companionFallbackToggleCard: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Image(systemName: "puzzlepiece.extension")
+                .font(.title3)
+                .foregroundStyle(coordinator.installCompanionFallback ? Color.accentColor : Color.secondary)
+                .frame(width: 28, height: 28)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Install TailDroid Companion (Optional Fallback)")
+                    .font(.subheadline.weight(.semibold))
+                Text("Not required for USB, Wi-Fi, or Tailscale. Enables post-reboot ADB wake, LAN/Tailscale bridge, and non-ADB continuity.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 8)
+
+            Toggle("", isOn: $coordinator.installCompanionFallback)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+        }
+        .padding(12)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(
+                    coordinator.installCompanionFallback
+                        ? Color.accentColor.opacity(0.35)
+                        : Color.primary.opacity(0.1),
+                    lineWidth: 0.75
+                )
+        )
+        .animation(.easeInOut(duration: 0.2), value: coordinator.installCompanionFallback)
     }
 
     private var verifyScrcpyView: some View {

@@ -113,7 +113,8 @@ public final class AppState: ObservableObject {
             scrcpy: scrcpy,
             store: store,
             networkMonitor: monitor,
-            beaconService: adbBeaconService
+            beaconService: adbBeaconService,
+            companionBridge: companionBridgeService
         )
         let wizard = SetupWizardCoordinator(
             adb: adb,
@@ -323,6 +324,19 @@ public final class AppState: ObservableObject {
     public var selectedDiagnostic: DiagnosticSnapshot? {
         guard let id = selectedDevice?.id else { return nil }
         return connectionManager.diagnostics[id]
+    }
+
+    public var activeParallelPathsSummary: String {
+        switch (selectedState, isCompanionBridgeOnline) {
+        case (.connected, true):
+            return "ADB + Companion Bridge"
+        case (.connected(let mode, _), false):
+            return mode.displayName
+        case (_, true):
+            return "Companion Bridge (Fallback)"
+        case (_, false):
+            return ConnectionMode.disconnected.displayName
+        }
     }
 
     public var recoveryDevice: PairedDevice? {

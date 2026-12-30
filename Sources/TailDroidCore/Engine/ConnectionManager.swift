@@ -12,6 +12,11 @@ public final class ConnectionManager: ObservableObject {
     @Published public private(set) var isTailscaleRunning: Bool = false
     @Published public private(set) var tailscalePeers: [TailscalePeer] = []
 
+    public typealias EndpointProber = @Sendable ([(mode: ConnectionMode, ip: String, port: Int)]) async -> (
+        reachable: [(mode: ConnectionMode, ip: String, port: Int)],
+        unreachable: [(mode: ConnectionMode, ip: String, port: Int)]
+    )
+
     private let adb: any ADBServicing
     private let tailscale: any TailscaleServicing
     private let scrcpy: any ScrcpyManaging
@@ -21,6 +26,8 @@ public final class ConnectionManager: ObservableObject {
     private let healthCheckInterval: TimeInterval
     private let ipValidator: @Sendable (String) -> Bool
     private let beaconService: ADBBeaconService?
+    private let companionBridge: CompanionBridgeService?
+    private let endpointProber: EndpointProber?
 
     private var inFlightConnections: Set<UUID> = []
     private var activeTargets: [UUID: (mode: ConnectionMode, target: String)] = [:]
@@ -42,7 +49,9 @@ public final class ConnectionManager: ObservableObject {
         backoffScheduler: BackoffScheduler = BackoffScheduler(),
         healthCheckInterval: TimeInterval = 15.0,
         ipValidator: (@Sendable (String) -> Bool)? = nil,
-        beaconService: ADBBeaconService? = nil
+        beaconService: ADBBeaconService? = nil,
+        companionBridge: CompanionBridgeService? = nil,
+        endpointProber: EndpointProber? = nil
     ) {
         self.adb = adb
         self.tailscale = tailscale
@@ -53,6 +62,8 @@ public final class ConnectionManager: ObservableObject {
         self.healthCheckInterval = max(1.0, healthCheckInterval)
         self.ipValidator = ipValidator ?? Self.isAllowedPrivateOrTailscaleIP
         self.beaconService = beaconService
+        self.companionBridge = companionBridge
+        self.endpointProber = endpointProber
 
         let loaded = (try? store.loadDevices()) ?? []
         self.devices = loaded
@@ -210,7 +221,118 @@ public final class ConnectionManager: ObservableObject {
         let beaconEndpoint = await beaconService?.latestEndpoint(for: device)
         let mdnsServices = (try? await adb.listMdnsServices()) ?? []
 
+        let tailscaleAvailable = tsStatus?.isRunning != false
+        let resolvedPeer: TailscalePeer? = tailscaleAvailable
+            ? (try? await tailscale.resolvePeer(matching: device))
+            : nil
+
+        let includeARP = endpointProber == nil || (device.localWiFiIP?.isEmpty == false)
+        var candidates = await gatherWirelessCandidates(
+            for: device,
+            adbDevices: adbDevices,
+            mdnsServices: mdnsServices,
+            beaconEndpoint: beaconEndpoint,
+            resolvedPeer: resolvedPeer,
+            tailscaleAvailable: tailscaleAvailable,
+            includeARP: includeARP
+        )
+
+        let prober: EndpointProber = endpointProber ?? { endpoints in
+            await ParallelEndpointProber.rankByReachability(endpoints)
+        }
+
+        var lastFailure: Error = TailDroidError.adbConnectionFailed(
+            target: device.serial,
+            reason: "Unable to reach device."
+        )
+        var sawConnectionRefused = false
+
+        if !candidates.isEmpty {
+            let ranked = await prober(candidates)
+            let orderedCandidates = ranked.reachable.isEmpty ? candidates : ranked.reachable
+            let result = await attemptCandidates(
+                orderedCandidates,
+                deviceID: deviceID,
+                adbDevices: adbDevices,
+                resolvedPeer: resolvedPeer,
+                launchScrcpy: launchScrcpy
+            )
+            if result.connected {
+                return
+            }
+            if let error = result.lastFailure {
+                lastFailure = error
+            }
+            sawConnectionRefused = result.sawConnectionRefused
+        }
+
+        // Companion Bridge wake/fallback: if all ADB candidates fail (or none existed) and
+        // Companion Bridge has an active session, request Wireless ADB activation once.
+        if let companionBridge,
+           await companionBridge.activeSession(for: device) != nil {
+            _ = await companionBridge.sendEnableWirelessADB(to: device)
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+
+            let refreshedADBDevices = (try? await adb.listDevices()) ?? adbDevices
+            let refreshedMdns = (try? await adb.listMdnsServices()) ?? []
+            let refreshedBeacon = await beaconService?.latestEndpoint(for: device)
+
+            let wakeCandidates = await gatherWirelessCandidates(
+                for: device,
+                adbDevices: refreshedADBDevices,
+                mdnsServices: refreshedMdns,
+                beaconEndpoint: refreshedBeacon,
+                resolvedPeer: resolvedPeer,
+                tailscaleAvailable: tailscaleAvailable,
+                includeARP: false
+            )
+
+            if !wakeCandidates.isEmpty {
+                candidates = wakeCandidates
+                let rankedWake = await prober(wakeCandidates)
+                let orderedWake = rankedWake.reachable.isEmpty ? wakeCandidates : rankedWake.reachable
+                let wakeResult = await attemptCandidates(
+                    orderedWake,
+                    deviceID: deviceID,
+                    adbDevices: refreshedADBDevices,
+                    resolvedPeer: resolvedPeer,
+                    launchScrcpy: launchScrcpy
+                )
+                if wakeResult.connected {
+                    return
+                }
+                if let error = wakeResult.lastFailure {
+                    lastFailure = error
+                }
+                sawConnectionRefused = sawConnectionRefused || wakeResult.sawConnectionRefused
+            }
+        }
+
+        if candidates.isEmpty {
+            let reason = tsStatus?.isRunning == false
+                ? TailDroidError.tailscaleNotRunning(state: tsStatus?.backendState ?? "Stopped").localizedDescription
+                : "No USB, Local Wi-Fi, or Tailscale target is available for \(device.name)."
+            lastFailure = TailDroidError.adbConnectionFailed(target: device.serial, reason: reason)
+        }
+
+        await handleConnectionFailure(
+            deviceID: deviceID,
+            error: lastFailure,
+            connectionRefused: sawConnectionRefused
+        )
+    }
+
+    private func gatherWirelessCandidates(
+        for device: PairedDevice,
+        adbDevices: [ADBDeviceInfo],
+        mdnsServices: [ADBMdnsService],
+        beaconEndpoint: (localIP: String?, tailscaleIP: String?, adbPort: Int)?,
+        resolvedPeer: TailscalePeer?,
+        tailscaleAvailable: Bool,
+        includeARP: Bool
+    ) async -> [(mode: ConnectionMode, ip: String, port: Int)] {
         var candidates: [(mode: ConnectionMode, ip: String, port: Int)] = []
+
         if let localIP = device.localWiFiIP, !localIP.isEmpty {
             candidates.append((.localWiFi, localIP, device.adbPort))
         }
@@ -239,11 +361,15 @@ public final class ConnectionManager: ObservableObject {
                 candidates.append((.localWiFi, svc.host, svc.port))
             }
         }
+        if includeARP {
+            let arpNeighbors = await ParallelEndpointProber.discoverLANARPNeighbors()
+            for arpIP in arpNeighbors.prefix(12) {
+                if !candidates.contains(where: { $0.ip == arpIP && $0.port == device.adbPort }) {
+                    candidates.append((.localWiFi, arpIP, device.adbPort))
+                }
+            }
+        }
 
-        let tailscaleAvailable = tsStatus?.isRunning != false
-        let resolvedPeer: TailscalePeer? = tailscaleAvailable
-            ? (try? await tailscale.resolvePeer(matching: device))
-            : nil
         if tailscaleAvailable {
             let tailscaleIP = resolvedPeer?.tailscaleIPs.first(where: { ipValidator($0) }) ?? device.tailscaleIP
             if let tailscaleIP, !tailscaleIP.isEmpty {
@@ -257,22 +383,17 @@ public final class ConnectionManager: ObservableObject {
             }
         }
 
-        guard !candidates.isEmpty else {
-            let reason = tsStatus?.isRunning == false
-                ? TailDroidError.tailscaleNotRunning(state: tsStatus?.backendState ?? "Stopped").localizedDescription
-                : "No USB, Local Wi-Fi, or Tailscale target is available for \(device.name)."
-            await handleConnectionFailure(
-                deviceID: deviceID,
-                error: TailDroidError.adbConnectionFailed(target: device.serial, reason: reason),
-                connectionRefused: false
-            )
-            return
-        }
+        return candidates
+    }
 
-        var lastFailure: Error = TailDroidError.adbConnectionFailed(
-            target: device.serial,
-            reason: "Unable to reach device."
-        )
+    private func attemptCandidates(
+        _ candidates: [(mode: ConnectionMode, ip: String, port: Int)],
+        deviceID: UUID,
+        adbDevices: [ADBDeviceInfo],
+        resolvedPeer: TailscalePeer?,
+        launchScrcpy: Bool
+    ) async -> (connected: Bool, lastFailure: Error?, sawConnectionRefused: Bool) {
+        var lastFailure: Error?
         var sawConnectionRefused = false
 
         for candidate in candidates {
@@ -307,7 +428,7 @@ public final class ConnectionManager: ObservableObject {
                     resolvedIP: candidate.ip,
                     launchScrcpy: launchScrcpy
                 )
-                return
+                return (true, nil, sawConnectionRefused)
             } catch {
                 lastFailure = error
                 if Self.isConnectionRefusedError(error) {
@@ -316,11 +437,7 @@ public final class ConnectionManager: ObservableObject {
             }
         }
 
-        await handleConnectionFailure(
-            deviceID: deviceID,
-            error: lastFailure,
-            connectionRefused: sawConnectionRefused
-        )
+        return (false, lastFailure, sawConnectionRefused)
     }
 
     /// Disconnects scrcpy and wireless ADB for `deviceID`, transitioning to `.disconnected`.
@@ -980,14 +1097,21 @@ public final class ConnectionManager: ObservableObject {
         connectionRefused: Bool
     ) async {
         let device = device(for: deviceID)
-        lastErrors[deviceID] = error.localizedDescription
+        let bridgeOnline: Bool
+        if let companionBridge, let device {
+            bridgeOnline = await companionBridge.activeSession(for: device) != nil
+        } else {
+            bridgeOnline = false
+        }
+        let bridgeNote = bridgeOnline ? " Companion Bridge is online (non-ADB continuity ready)." : ""
+        lastErrors[deviceID] = error.localizedDescription + bridgeNote
 
         let hadWirelessHistory = hadWorkingWirelessSession.contains(deviceID)
             || device?.lastConnectedAt != nil
             || device?.lastBootID != nil
 
         if connectionRefused, hadWirelessHistory {
-            let instructions = Self.rebootRecoveryInstructions
+            let instructions = Self.rebootRecoveryInstructions + bridgeNote
             lastErrors[deviceID] = instructions
             states[deviceID] = .rebootDetected(recoveryRequired: true)
             updateDiagnostic(for: deviceID, mode: .disconnected, adbReachable: false, tailscaleLatencyMs: nil)
@@ -995,7 +1119,7 @@ public final class ConnectionManager: ObservableObject {
         }
 
         if let tdError = error as? TailDroidError, case let .wirelessDebuggingDisabled(instructions) = tdError {
-            states[deviceID] = .debuggingDisabled(instructions: instructions)
+            states[deviceID] = .debuggingDisabled(instructions: instructions + bridgeNote)
             updateDiagnostic(for: deviceID, mode: .disconnected, adbReachable: false, tailscaleLatencyMs: nil)
             return
         }
@@ -1003,7 +1127,7 @@ public final class ConnectionManager: ObservableObject {
         if device?.autoConnect == true {
             await scheduleReconnect(for: deviceID)
         } else {
-            states[deviceID] = .error(error.localizedDescription)
+            states[deviceID] = .error(error.localizedDescription + bridgeNote)
             updateDiagnostic(for: deviceID, mode: .disconnected, adbReachable: false, tailscaleLatencyMs: nil)
         }
     }

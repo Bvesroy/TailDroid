@@ -782,6 +782,26 @@ struct DeviceControlsView: View {
                     Capsule()
                         .fill(appState.isCompanionBridgeOnline ? Color.green.opacity(0.12) : Color.primary.opacity(0.06))
                 )
+
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.triangle.branch")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(isConnected || appState.isCompanionBridgeOnline ? Color.accentColor : .secondary)
+                    Text(appState.activeParallelPathsSummary)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(isConnected || appState.isCompanionBridgeOnline ? Color.primary : .secondary)
+                        .lineLimit(1)
+                    FeatureInfoBadge(
+                        text: "TailDroid races USB, Local Wi-Fi, mDNS, ARP, and Tailscale in parallel, with the optional Companion Bridge as a hot-standby fallback.",
+                        size: 9
+                    )
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
+                .background(
+                    Capsule()
+                        .fill(Color.primary.opacity(0.06))
+                )
             }
         }
         .padding(10)
