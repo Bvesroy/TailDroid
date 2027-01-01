@@ -884,7 +884,34 @@ struct MenuBarView: View {
             )
         case .tools:
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
+                HStack(spacing: 6) {
+                    Button {
+                        appState.toggleRadialMenu()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Label("Radial Menu", systemImage: "circle.hexagongrid.fill")
+                                .font(.system(size: 11, weight: .medium))
+                            FeatureInfoBadge(
+                                text: "Opens the customizable Opie-inspired Radial Command Launcher (⌘⇧R).",
+                                size: 9
+                            )
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("Open Radial Command Launcher (⌘⇧R)")
+
+                    Button {
+                        openWindow(id: "radial-editor-window")
+                        NSApp.activate(ignoringOtherApps: true)
+                    } label: {
+                        Label("Customize", systemImage: "slider.horizontal.3")
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("Open TailDroid Radial Studio to customize radial menus and segments.")
+
                     Spacer()
                     Button {
                         openWindow(id: "tools-window")

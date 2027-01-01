@@ -17,7 +17,7 @@ public struct HotkeyBinding: Codable, Sendable, Equatable {
     }
 }
 
-/// Manages global hotkeys for TailDroid (`⌘⇧P` screen toggle, `⌘⇧C` phone dialer, `⌘⇧L` handoff, `⌘⇧M` macro) using Carbon's EventHotKey API.
+/// Manages global hotkeys for TailDroid (`⌘⇧P` screen toggle, `⌘⇧C` phone dialer, `⌘⇧L` handoff, `⌘⇧M` macro, `⌘⇧B` bubble launcher, `⌘⇧R` radial menu) using Carbon's EventHotKey API.
 @MainActor
 public final class GlobalHotkeyManager: ObservableObject {
     @Published public private(set) var isRegistered: Bool = false
@@ -27,6 +27,7 @@ public final class GlobalHotkeyManager: ObservableObject {
         HotkeyBinding(id: GlobalHotkeyManager.handoffHotKeyID, keyCode: UInt32(kVK_ANSI_L), modifiers: UInt32(cmdKey | shiftKey), label: "⌘⇧L"),
         HotkeyBinding(id: GlobalHotkeyManager.macroHotKeyID, keyCode: UInt32(kVK_ANSI_M), modifiers: UInt32(cmdKey | shiftKey), label: "⌘⇧M"),
         HotkeyBinding(id: GlobalHotkeyManager.bubbleHotKeyID, keyCode: UInt32(kVK_ANSI_B), modifiers: UInt32(cmdKey | shiftKey), label: "⌘⇧B"),
+        HotkeyBinding(id: GlobalHotkeyManager.radialHotKeyID, keyCode: UInt32(kVK_ANSI_R), modifiers: UInt32(cmdKey | shiftKey), label: "⌘⇧R"),
     ]
 
     public var onTrigger: (@MainActor () -> Void)?
@@ -34,12 +35,14 @@ public final class GlobalHotkeyManager: ObservableObject {
     public var onHandoffTrigger: (@MainActor () -> Void)?
     public var onMacroTrigger: (@MainActor () -> Void)?
     public var onBubbleLauncherTrigger: (@MainActor () -> Void)?
+    public var onRadialMenuTrigger: (@MainActor () -> Void)?
 
     nonisolated(unsafe) private var hotKeyRef: EventHotKeyRef?
     nonisolated(unsafe) private var dialerHotKeyRef: EventHotKeyRef?
     nonisolated(unsafe) private var handoffHotKeyRef: EventHotKeyRef?
     nonisolated(unsafe) private var macroHotKeyRef: EventHotKeyRef?
     nonisolated(unsafe) private var bubbleHotKeyRef: EventHotKeyRef?
+    nonisolated(unsafe) private var radialHotKeyRef: EventHotKeyRef?
     nonisolated(unsafe) private var eventHandlerRef: EventHandlerRef?
 
     private nonisolated static let hotKeySignature: OSType = 0x5444_5244 // "TDRD"
@@ -48,19 +51,22 @@ public final class GlobalHotkeyManager: ObservableObject {
     private nonisolated static let handoffHotKeyID: UInt32 = 3
     private nonisolated static let macroHotKeyID: UInt32 = 4
     private nonisolated static let bubbleHotKeyID: UInt32 = 5
+    public nonisolated static let radialHotKeyID: UInt32 = 6
 
     public init(
         onTrigger: (@MainActor () -> Void)? = nil,
         onDialerTrigger: (@MainActor () -> Void)? = nil,
         onHandoffTrigger: (@MainActor () -> Void)? = nil,
         onMacroTrigger: (@MainActor () -> Void)? = nil,
-        onBubbleLauncherTrigger: (@MainActor () -> Void)? = nil
+        onBubbleLauncherTrigger: (@MainActor () -> Void)? = nil,
+        onRadialMenuTrigger: (@MainActor () -> Void)? = nil
     ) {
         self.onTrigger = onTrigger
         self.onDialerTrigger = onDialerTrigger
         self.onHandoffTrigger = onHandoffTrigger
         self.onMacroTrigger = onMacroTrigger
         self.onBubbleLauncherTrigger = onBubbleLauncherTrigger
+        self.onRadialMenuTrigger = onRadialMenuTrigger
     }
 
     deinit {
@@ -78,6 +84,9 @@ public final class GlobalHotkeyManager: ObservableObject {
         }
         if let bubbleHotKeyRef {
             UnregisterEventHotKey(bubbleHotKeyRef)
+        }
+        if let radialHotKeyRef {
+            UnregisterEventHotKey(radialHotKeyRef)
         }
         if let eventHandlerRef {
             RemoveEventHandler(eventHandlerRef)
@@ -200,12 +209,25 @@ public final class GlobalHotkeyManager: ObservableObject {
             &registeredBubble
         )
 
+        let radialBinding = binding(for: Self.radialHotKeyID, defaultKeyCode: UInt32(kVK_ANSI_R))
+        let radialID = EventHotKeyID(signature: Self.hotKeySignature, id: Self.radialHotKeyID)
+        var registeredRadial: EventHotKeyRef?
+        _ = RegisterEventHotKey(
+            radialBinding.keyCode,
+            radialBinding.modifiers,
+            radialID,
+            GetApplicationEventTarget(),
+            0,
+            &registeredRadial
+        )
+
         self.eventHandlerRef = installedHandler
         self.hotKeyRef = registeredScreen
         self.dialerHotKeyRef = registeredDialer
         self.handoffHotKeyRef = registeredHandoff
         self.macroHotKeyRef = registeredMacro
         self.bubbleHotKeyRef = registeredBubble
+        self.radialHotKeyRef = registeredRadial
         self.isRegistered = true
         return true
     }
@@ -238,6 +260,10 @@ public final class GlobalHotkeyManager: ObservableObject {
         if let bubbleHotKeyRef {
             UnregisterEventHotKey(bubbleHotKeyRef)
             self.bubbleHotKeyRef = nil
+        }
+        if let radialHotKeyRef {
+            UnregisterEventHotKey(radialHotKeyRef)
+            self.radialHotKeyRef = nil
         }
         if let eventHandlerRef {
             RemoveEventHandler(eventHandlerRef)
@@ -278,6 +304,8 @@ public final class GlobalHotkeyManager: ObservableObject {
                 manager.onMacroTrigger?()
             case GlobalHotkeyManager.bubbleHotKeyID:
                 manager.onBubbleLauncherTrigger?()
+            case GlobalHotkeyManager.radialHotKeyID:
+                manager.onRadialMenuTrigger?()
             default:
                 manager.onTrigger?()
             }

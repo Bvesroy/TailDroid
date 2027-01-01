@@ -84,5 +84,10 @@ struct TailDroidApp: App {
             ContinuityView(appState: appState)
                 .frame(minWidth: 660, minHeight: 520)
         }
+
+        Window("TailDroid Radial Studio", id: "radial-editor-window") {
+            RadialMenuEditorView(appState: appState)
+                .frame(minWidth: 820, minHeight: 560)
+        }
     }
 }

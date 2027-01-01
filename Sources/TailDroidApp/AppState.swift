@@ -42,6 +42,8 @@ public final class AppState: ObservableObject {
     public let anywhereService = TailDroidAnywhereService()
     public let adbBeaconService = ADBBeaconService()
     public let companionBridgeService = CompanionBridgeService()
+    public let radialMenuStore = RadialMenuConfigurationStore()
+    public let radialActionDispatcher = RadialActionDispatcher()
 
     @Published public var selectedDeviceID: UUID?
     @Published public var recoveryDeviceID: UUID?
@@ -71,6 +73,8 @@ public final class AppState: ObservableObject {
     @Published public var macros: [MacroDefinition] = MacroRepository.loadMacros()
     @Published public var continuityTriggerNonce: Int = 0
     @Published public var continuitySelectedTab: String = "bubbles"
+    @Published public var radialMenus: [RadialMenuDefinition] = []
+    @Published public var activeRadialMenuID: UUID = RadialMenuDefinition.defaultMenuID
     @Published public var statusMessage: String?
     @Published public var errorMessage: String?
     @Published public var isPerformingAction: Bool = false
@@ -149,6 +153,10 @@ public final class AppState: ObservableObject {
         self.isDialerAlwaysOnTop = savedDialerOnTop
         self.selectedDeviceID = manager.devices.first?.id
 
+        let radialPayload = self.radialMenuStore.load()
+        self.radialMenus = radialPayload.menus
+        self.activeRadialMenuID = radialPayload.activeMenuID
+
         self.hotkeyManager.onTrigger = { [weak self] in
             Task { @MainActor [weak self] in
                 await self?.handleGlobalHotkey()
@@ -171,6 +179,9 @@ public final class AppState: ObservableObject {
         }
         self.hotkeyManager.onBubbleLauncherTrigger = { [weak self] in
             self?.showBubbleLauncher()
+        }
+        self.hotkeyManager.onRadialMenuTrigger = { [weak self] in
+            self?.toggleRadialMenu()
         }
 
         self.notificationMirrorService.onNotificationClicked = { [weak self] deviceID in
@@ -408,6 +419,78 @@ public final class AppState: ObservableObject {
 
     public func showBubbleLauncher() {
         BubbleLauncherPanelController.shared.show(appState: self)
+    }
+
+    public func currentRadialContext() -> RadialContextSnapshot {
+        let device = selectedDevice
+        let state = selectedState
+        let isConnected = state.isConnected
+        let isMirroringActive = state.activeTarget.flatMap { scrcpyManager.isRunning(for: $0) } != nil
+        let isCallActive = activeCall != nil
+        let isRinging: Bool = {
+            if case .ringing = incomingCallState {
+                return true
+            }
+            return false
+        }()
+        let isBubbleActive = appBubbleManager.sessions.contains { session in
+            session.state == .running && (device == nil || session.deviceID == device?.id)
+        }
+        return RadialContextSnapshot(
+            isConnected: isConnected,
+            isMirroringActive: isMirroringActive,
+            isCallActive: isCallActive,
+            isRinging: isRinging,
+            isBubbleActive: isBubbleActive,
+            activeDeviceID: device?.id,
+            activeDeviceName: device?.name
+        )
+    }
+
+    public func activeRadialMenu() -> RadialMenuDefinition {
+        if let deviceID = selectedDevice?.id,
+           let deviceMenu = radialMenus.first(where: { $0.deviceID == deviceID }) {
+            return deviceMenu
+        }
+        if let active = radialMenus.first(where: { $0.id == activeRadialMenuID }) {
+            return active
+        }
+        return radialMenus.first ?? .defaultTailDroidMenu()
+    }
+
+    public func toggleRadialMenu() {
+        if RadialMenuPanelController.shared.isVisible {
+            dismissRadialMenu()
+        } else {
+            openRadialMenu()
+        }
+    }
+
+    public func openRadialMenu() {
+        let menu = activeRadialMenu()
+        let context = currentRadialContext()
+        RadialMenuPanelController.shared.show(
+            menu: menu,
+            context: context,
+            onSelectSegment: { [weak self] segment in
+                guard let self else { return }
+                Task { @MainActor in
+                    await self.radialActionDispatcher.execute(segment, appState: self)
+                }
+            }
+        )
+    }
+
+    public func dismissRadialMenu() {
+        RadialMenuPanelController.shared.dismiss()
+    }
+
+    public func saveRadialMenus() {
+        do {
+            try radialMenuStore.save(radialMenus, activeMenuID: activeRadialMenuID)
+        } catch {
+            errorMessage = "Failed to save radial menus: \(error.localizedDescription)"
+        }
     }
 
     public func setDialerAlwaysOnTop(_ enabled: Bool) {
