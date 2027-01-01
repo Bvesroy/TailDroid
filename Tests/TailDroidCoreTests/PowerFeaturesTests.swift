@@ -60,12 +60,29 @@ struct PowerFeaturesTests {
         _ = try await adb.fetchLogcat(target: "10.147.15.231:5555", lines: 50)
 
         let calls = runner.runCalls
-        #expect(calls.count == 5)
-        #expect(calls[0].arguments == ["-s", "10.147.15.231:5555", "shell", "input", "keyevent", "5"])
-        #expect(calls[1].arguments == ["-s", "10.147.15.231:5555", "shell", "input", "text", "1"])
-        #expect(calls[2].arguments == ["-s", "10.147.15.231:5555", "shell", "am", "force-stop", "com.whatsapp"])
-        #expect(calls[3].arguments == ["-s", "10.147.15.231:5555", "uninstall", "com.example.test"])
-        #expect(calls[4].arguments == ["-s", "10.147.15.231:5555", "logcat", "-d", "-t", "50"])
+        #expect(calls.contains { $0.arguments == ["-s", "10.147.15.231:5555", "shell", "input", "keyevent", "79"] })
+        #expect(!calls.contains { $0.arguments == ["-s", "10.147.15.231:5555", "shell", "input", "keyevent", "5"] })
+        #expect(calls.contains { $0.arguments == ["-s", "10.147.15.231:5555", "shell", "input", "text", "1"] })
+        #expect(calls.contains { $0.arguments == ["-s", "10.147.15.231:5555", "shell", "am", "force-stop", "com.whatsapp"] })
+        #expect(calls.contains { $0.arguments == ["-s", "10.147.15.231:5555", "uninstall", "com.example.test"] })
+        #expect(calls.contains { $0.arguments == ["-s", "10.147.15.231:5555", "logcat", "-d", "-t", "50"] })
+    }
+
+    @Test
+    func adbClientAnswerCallRefusesToRedialWhenIdle() async throws {
+        let runner = MockProcessRunner()
+        runner.setRunHandler { _, args, _ in
+            if args.contains("telephony.registry") {
+                return ProcessResult(exitCode: 0, stdout: "mCallState=0\n", stderr: "")
+            }
+            return ProcessResult(exitCode: 0, stdout: "", stderr: "")
+        }
+        let adb = ADBClient(processRunner: runner, adbPath: "/opt/homebrew/bin/adb")
+
+        await #expect(throws: TailDroidError.self) {
+            try await adb.answerCall(target: "10.147.15.231:5555")
+        }
+        #expect(!runner.runCalls.contains { $0.arguments.contains("keyevent") })
     }
 
     @Test

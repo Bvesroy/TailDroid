@@ -577,6 +577,23 @@ public final class AppState: ObservableObject {
     public func answerIncomingCall(for deviceID: UUID, useMacAudio: Bool) async {
         clearFeedback()
         do {
+            // Answer the ringing call IMMEDIATELY before tearing down/restarting scrcpy or mic forwarding
+            // so the call is not missed while audio pipelines initialize.
+            try await connectionManager.answerCall(deviceID: deviceID)
+            let caller: String
+            if case let .ringing(num) = incomingCallState, let num, !num.isEmpty {
+                caller = num
+            } else {
+                caller = "Incoming Call"
+            }
+            incomingCallState = .offhook
+            activeCall = ActiveCallSession(
+                deviceID: deviceID,
+                primaryNumber: caller,
+                startedAt: Date(),
+                isVideoEnabled: false
+            )
+
             if useMacAudio {
                 if !isMacMicForwarding {
                     await toggleMacMicForwarding(for: deviceID)
@@ -597,20 +614,6 @@ public final class AppState: ObservableObject {
                     try? await connectionManager.openScreen(deviceID: deviceID, recordURL: nil)
                 }
             }
-            try await connectionManager.answerCall(deviceID: deviceID)
-            let caller: String
-            if case let .ringing(num) = incomingCallState, let num, !num.isEmpty {
-                caller = num
-            } else {
-                caller = "Incoming Call"
-            }
-            incomingCallState = .offhook
-            activeCall = ActiveCallSession(
-                deviceID: deviceID,
-                primaryNumber: caller,
-                startedAt: Date(),
-                isVideoEnabled: false
-            )
             statusMessage = useMacAudio ? "Answered call with Mac Audio." : "Answered call."
         } catch {
             errorMessage = error.localizedDescription
@@ -1604,10 +1607,31 @@ public final class AppState: ObservableObject {
 
         let granted = await connectionManager.grantCompanionAutoReconnect(deviceID: device.id)
         if granted {
-            statusMessage = "Auto-Reconnect on Reboot enabled for \(device.name). Keep Companion Autostart enabled (e.g. on Vivo)."
-        } else {
-            errorMessage = "Could not enable Auto-Reconnect on Reboot. Install TailDroid Companion and enable Autostart (on Vivo)."
+            statusMessage = "Auto-Reconnect on Reboot enabled for \(device.name). Keep Companion Autostart enabled (e.g. on Vivo/Xiaomi)."
+            return
         }
+
+        // Failsafe: if Companion wasn't installed yet, try installing the bundled/downloaded APK
+        // and granting permissions automatically over the active ADB connection.
+        if let target = connectionManager.states[device.id]?.activeTarget,
+           let apkURL = TailDroidAnywhereService.defaultCompanionAPKSearchPaths().first(where: {
+               FileManager.default.fileExists(atPath: $0.path)
+           }) {
+            do {
+                try await adbClient.installAPK(target: target, apkURL: apkURL)
+                try await adbClient.grantAllCompanionPermissions(
+                    target: target,
+                    packageName: TailDroidAnywhereService.companionPackage
+                )
+                statusMessage = "Installed TailDroid Companion & enabled Auto-Reconnect on \(device.name)."
+                return
+            } catch {
+                errorMessage = "Companion install/permission grant failed: \(error.localizedDescription)"
+                return
+            }
+        }
+
+        errorMessage = "Could not enable Auto-Reconnect on Reboot. Tap 'Update Companion' to push the Companion APK first."
     }
 
     public func refreshCompanionBridgeStatus() async {

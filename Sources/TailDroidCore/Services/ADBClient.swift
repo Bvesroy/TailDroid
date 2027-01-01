@@ -894,11 +894,34 @@ public struct ADBClient: ADBServicing, Sendable {
     }
 
     public func answerCall(target: String) async throws {
-        let result = try await runADB([
-            "-s", target, "shell", "input", "keyevent", "5"
+        // Never send KEYCODE_CALL when the phone is idle — on Android that redials the last number
+        // after a missed call. Verify the call is still ringing first, then prefer KEYCODE_HEADSETHOOK (79).
+        let stateResult = try? await runADB([
+            "-s", target, "shell", "dumpsys", "telephony.registry"
+        ], timeout: 5)
+        if let stdout = stateResult?.stdout,
+           stdout.contains("mCallState="),
+           Self.parseCallState(from: stdout) == .idle {
+            throw TailDroidError.adbCommandFailed(
+                command: "answerCall",
+                stderr: "No incoming ringing call (call already missed or ended)."
+            )
+        }
+
+        let hookResult = try await runADB([
+            "-s", target, "shell", "input", "keyevent", "79"
         ])
-        if !result.succeeded {
-            throw mappedADBError(target: target, command: "input keyevent 5 (CALL)", result: result)
+        if !hookResult.succeeded {
+            throw mappedADBError(target: target, command: "input keyevent 79 (HEADSETHOOK)", result: hookResult)
+        }
+
+        if let postStdout = (try? await runADB(["-s", target, "shell", "dumpsys", "telephony.registry"], timeout: 5))?.stdout,
+           case .ringing = Self.parseCallState(from: postStdout) {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            let recheck = (try? await runADB(["-s", target, "shell", "dumpsys", "telephony.registry"], timeout: 5))?.stdout ?? ""
+            if case .ringing = Self.parseCallState(from: recheck) {
+                _ = try? await runADB(["-s", target, "shell", "input", "keyevent", "5"])
+            }
         }
     }
 
