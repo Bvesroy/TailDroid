@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="td_bg">#0B0D11</color>
+    <color name="td_surface">#141923</color>
+    <color name="td_surface_elevated">#1C2331</color>
+    <color name="td_border">#263042</color>
+    <color name="td_teal">#2DD4BF</color>
+    <color name="td_blue">#0A84FF</color>
+    <color name="td_text_primary">#F4F5F7</color>
+    <color name="td_text_secondary">#94A3B8</color>
+    <color name="td_success">#22C55E</color>
+    <color name="td_warning">#F59E0B</color>
+</resources>

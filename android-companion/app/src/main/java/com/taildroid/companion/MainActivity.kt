@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
@@ -22,6 +23,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -68,6 +70,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        configureSystemBars()
 
         bindViews()
         loadSavedSettings()
@@ -251,6 +254,7 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                     streamStatusText.text = summary
+                    updateStatusTextColor(streamStatusText, state.isStreaming)
                     batteryTempText.text = state.batteryTempC?.let {
                         getString(R.string.battery_temp_format, it)
                     } ?: getString(R.string.battery_temp_unknown)
@@ -267,6 +271,7 @@ class MainActivity : AppCompatActivity() {
                         if (state.isRunning) R.string.stop_bridge else R.string.start_persistent_bridge
                     )
                     bridgeStatusText.text = state.statusMessage
+                    updateStatusTextColor(bridgeStatusText, state.isRunning)
                 }
             }
         }
@@ -382,5 +387,21 @@ class MainActivity : AppCompatActivity() {
         } else {
             getString(R.string.hotspot_unknown_with_net, transport)
         }
+    }
+
+    private fun configureSystemBars() {
+        val barColor = Color.parseColor("#0B0D11")
+        @Suppress("DEPRECATION")
+        window.statusBarColor = barColor
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = barColor
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+    }
+
+    private fun updateStatusTextColor(target: TextView, isActive: Boolean) {
+        target.setTextColor(Color.parseColor(if (isActive) "#2DD4BF" else "#94A3B8"))
     }
 }

@@ -14,6 +14,9 @@ private final class MenuBarViewState: ObservableObject {
 }
 
 struct MenuBarView: View {
+    private static let brandTeal = Color(red: 45 / 255, green: 212 / 255, blue: 191 / 255)
+    private static let brandObsidian = Color(red: 11 / 255, green: 13 / 255, blue: 17 / 255)
+
     @ObservedObject var appState: AppState
     @Environment(\.openWindow) private var openWindow
 
@@ -150,10 +153,31 @@ struct MenuBarView: View {
 
     private var headerBar: some View {
         HStack(spacing: 8) {
-            TailDroidMorphLogoView(size: 28, cornerRadius: 8)
+            ZStack {
+                RoundedRectangle(cornerRadius: 9.5, style: .continuous)
+                    .fill(Self.brandObsidian)
+                    .frame(width: 31, height: 31)
+                TailDroidMorphLogoView(size: 28, cornerRadius: 8)
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: 9.5, style: .continuous)
+                    .stroke(Self.brandTeal.opacity(0.45), lineWidth: 1)
+            )
+            .shadow(color: Self.brandTeal.opacity(0.16), radius: 4, y: 1)
 
-            Text("TailDroid")
-                .font(.system(size: 14, weight: .semibold))
+            VStack(alignment: .leading, spacing: 1) {
+                Text("TailDroid")
+                    .font(.system(size: 14, weight: .semibold))
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(Self.brandTeal)
+                        .frame(width: 5, height: 5)
+                    Text("CONTINUITY HUB")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .tracking(0.6)
+                        .foregroundStyle(Self.brandTeal.opacity(0.9))
+                }
+            }
 
             Spacer()
 
@@ -167,6 +191,7 @@ struct MenuBarView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "plus")
                         .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(Self.brandTeal)
                     Text("Pair")
                         .font(.system(size: 11, weight: .semibold))
                     FeatureInfoBadge(
@@ -178,11 +203,11 @@ struct MenuBarView: View {
                 .padding(.vertical, 5)
                 .background(
                     Capsule(style: .continuous)
-                        .fill(Color.primary.opacity(0.08))
+                        .fill(Self.brandTeal.opacity(0.11))
                 )
                 .overlay(
                     Capsule(style: .continuous)
-                        .stroke(Color.primary.opacity(0.1), lineWidth: 0.5)
+                        .stroke(Self.brandTeal.opacity(0.32), lineWidth: 0.75)
                 )
             }
             .buttonStyle(.plain)
@@ -199,16 +224,16 @@ struct MenuBarView: View {
             ZStack(alignment: .topTrailing) {
                 Image(systemName: (isActive || count > 0) ? "bell.fill" : "bell")
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(isActive ? Color.accentColor : Color.primary)
+                    .foregroundStyle(isActive ? Self.brandTeal : Color.primary)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
                     .background(
                         Capsule(style: .continuous)
-                            .fill(isActive ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.08))
+                            .fill(isActive ? Self.brandTeal.opacity(0.14) : Color.primary.opacity(0.08))
                     )
                     .overlay(
                         Capsule(style: .continuous)
-                            .stroke(isActive ? Color.accentColor.opacity(0.35) : Color.primary.opacity(0.1), lineWidth: 0.5)
+                            .stroke(isActive ? Self.brandTeal.opacity(0.4) : Color.primary.opacity(0.1), lineWidth: 0.5)
                     )
 
                 if count > 0 {
@@ -396,6 +421,11 @@ struct MenuBarView: View {
     private var emptyStateCard: some View {
         VStack(spacing: 10) {
             TailDroidMorphLogoView(size: 56, cornerRadius: 14, interactivePause: true)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(Self.brandTeal.opacity(0.38), lineWidth: 1)
+                )
+                .shadow(color: Self.brandTeal.opacity(0.14), radius: 6, y: 2)
             Text("No Paired Android Devices")
                 .font(.system(size: 13, weight: .semibold))
             Text("Plug in your Android device once via USB to enable persistent wireless control over Tailscale.")
@@ -429,8 +459,14 @@ struct MenuBarView: View {
                     appState.selectedDeviceID = device.id
                 } label: {
                     HStack(spacing: 5) {
+                        if isSelected {
+                            Circle()
+                                .fill(Self.brandTeal)
+                                .frame(width: 5, height: 5)
+                        }
                         Image(systemName: "iphone")
-                            .font(.system(size: 10))
+                            .font(.system(size: 10, weight: isSelected ? .semibold : .regular))
+                            .foregroundStyle(isSelected ? Self.brandTeal : .secondary)
                         Text(device.name)
                             .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
                             .lineLimit(1)
@@ -439,11 +475,11 @@ struct MenuBarView: View {
                     .padding(.vertical, 5)
                     .background(
                         Capsule(style: .continuous)
-                            .fill(isSelected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.05))
+                            .fill(isSelected ? Self.brandTeal.opacity(0.15) : Color.primary.opacity(0.05))
                     )
                     .overlay(
                         Capsule(style: .continuous)
-                            .stroke(isSelected ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.08), lineWidth: 0.5)
+                            .stroke(isSelected ? Self.brandTeal.opacity(0.55) : Color.primary.opacity(0.08), lineWidth: isSelected ? 1 : 0.5)
                     )
                 }
                 .buttonStyle(.plain)
@@ -789,6 +825,7 @@ struct MenuBarView: View {
                     HStack(spacing: 4) {
                         Image(systemName: tab.icon)
                             .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(active ? Self.brandTeal : .secondary)
                         Text(tab.rawValue)
                             .font(.system(size: 11.5, weight: active ? .semibold : .medium))
                             .lineLimit(1)
@@ -798,7 +835,11 @@ struct MenuBarView: View {
                     .padding(.vertical, 6)
                     .background(
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(active ? Color.primary.opacity(0.11) : Color.clear)
+                            .fill(active ? Self.brandTeal.opacity(0.13) : Color.clear)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .stroke(active ? Self.brandTeal.opacity(0.32) : Color.clear, lineWidth: 0.6)
                     )
                     .contentShape(Rectangle())
                     .foregroundStyle(active ? .primary : .secondary)

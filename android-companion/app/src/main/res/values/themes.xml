@@ -1,4 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.TailDroidCompanion" parent="Theme.AppCompat.DayNight.DarkActionBar" />
+    <style name="Theme.TailDroidCompanion" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/td_bg</item>
+        <item name="android:statusBarColor">@color/td_bg</item>
+        <item name="android:navigationBarColor">@color/td_bg</item>
+        <item name="colorAccent">@color/td_teal</item>
+        <item name="android:textColorPrimary">@color/td_text_primary</item>
+        <item name="android:textColorSecondary">@color/td_text_secondary</item>
+    </style>
 </resources>
