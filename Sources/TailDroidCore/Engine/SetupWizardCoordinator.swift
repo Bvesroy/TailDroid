@@ -30,6 +30,7 @@ public final class SetupWizardCoordinator: ObservableObject {
     @Published public private(set) var wirelessTarget: String?
     @Published public private(set) var savedDevice: PairedDevice?
     @Published public private(set) var isUSBPresent: Bool = false
+    @Published public private(set) var isPollingUSB: Bool = false
     @Published public private(set) var wirelessQRPayload: ADBWirelessQRPayload?
     @Published public private(set) var isListeningForQRPair: Bool = false
     @Published public private(set) var discoveredMdnsConnectEndpoints: [ADBMdnsService] = []
@@ -85,6 +86,7 @@ public final class SetupWizardCoordinator: ObservableObject {
         wirelessTarget = nil
         savedDevice = nil
         isUSBPresent = false
+        isPollingUSB = false
         wirelessQRPayload = nil
         isListeningForQRPair = false
         discoveredMdnsConnectEndpoints = []
@@ -94,36 +96,51 @@ public final class SetupWizardCoordinator: ObservableObject {
     public func stopPolling() {
         pollingTask?.cancel()
         pollingTask = nil
+        isPollingUSB = false
     }
 
     // MARK: - Step 1: detectUSB
 
     /// Polls `adb.listDevices()` until a USB device (`!isWireless`) is detected.
     public func startUSBPolling(interval: TimeInterval = 1.5) {
+        if pollingTask != nil, isPollingUSB {
+            return
+        }
         stopPolling()
+        isPollingUSB = true
         let intervalNs = UInt64(max(0.3, interval) * 1_000_000_000)
         pollingTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { break }
-                if await self.detectUSBDevice() {
+                if await self.detectUSBDevice(silent: true) {
                     break
                 }
                 try? await Task.sleep(nanoseconds: intervalNs)
+            }
+            if let self {
+                self.isPollingUSB = false
             }
         }
     }
 
     @discardableResult
-    public func detectUSBDevice() async -> Bool {
-        isBusy = true
-        defer { isBusy = false }
-        errorMessage = nil
+    public func detectUSBDevice(silent: Bool = false) async -> Bool {
+        if !silent {
+            isBusy = true
+            errorMessage = nil
+        }
+        defer {
+            if !silent {
+                isBusy = false
+            }
+        }
 
         do {
             let devices = try await adb.listDevices()
             if let usb = devices.first(where: { !$0.isWireless }) {
                 detectedUSBDevice = usb
                 isUSBPresent = true
+                errorMessage = nil
                 stopPolling()
                 statusMessage = "USB device detected (\(usb.serial))."
                 currentStep = .verifyAuthorization
@@ -132,10 +149,22 @@ public final class SetupWizardCoordinator: ObservableObject {
             isUSBPresent = false
             statusMessage = "Waiting for USB Android device..."
             return false
+        } catch is CancellationError {
+            return false
         } catch {
-            errorMessage = error.localizedDescription
+            if !silent {
+                errorMessage = error.localizedDescription
+            }
             return false
         }
+    }
+
+    /// Allows jumping directly to Wireless Debugging / Tailscale pairing without a USB cable.
+    public func skipToWirelessPairing() {
+        stopPolling()
+        errorMessage = nil
+        statusMessage = "Pair your Android device via Wireless Debugging QR code, pairing code, or mDNS."
+        currentStep = .wirelessPairing
     }
 
     // MARK: - Step 2: verifyAuthorization

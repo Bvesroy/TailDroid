@@ -74,7 +74,9 @@ public struct SetupWizardView: View {
             syncPortFieldsFromCoordinator()
             if activeStep == .detectUSB {
                 form.isAutoPolling = true
-                coordinator.startUSBPolling()
+                if !coordinator.isPollingUSB {
+                    coordinator.startUSBPolling()
+                }
             }
         }
         .onDisappear {
@@ -381,7 +383,7 @@ public struct SetupWizardView: View {
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             } else {
-                                Text(form.isAutoPolling ? "Scanning for USB devices automatically..." : "No USB device detected yet")
+                                Text(coordinator.isPollingUSB ? "Scanning for USB devices automatically..." : "No USB device detected yet")
                                     .font(.subheadline.weight(.medium))
                                 Text("Ensure Developer options → USB debugging is enabled.")
                                     .font(.caption)
@@ -391,13 +393,19 @@ public struct SetupWizardView: View {
 
                         Spacer()
 
-                        if form.isAutoPolling {
+                        if coordinator.isPollingUSB || coordinator.isBusy {
                             ProgressView()
                                 .controlSize(.small)
                         }
 
-                        Button(form.isAutoPolling ? "Pause Scan" : "Auto-Scan") {
-                            if form.isAutoPolling {
+                        Button("Scan Now") {
+                            Task { await coordinator.detectUSBDevice(silent: false) }
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(coordinator.isBusy)
+
+                        Button(coordinator.isPollingUSB ? "Pause" : "Auto-Scan") {
+                            if coordinator.isPollingUSB {
                                 form.isAutoPolling = false
                                 coordinator.stopPolling()
                             } else {
@@ -408,6 +416,15 @@ public struct SetupWizardView: View {
                         .buttonStyle(.bordered)
                     }
                     .padding(8)
+                }
+
+                HStack {
+                    Spacer()
+                    Button("No USB cable? Pair Wirelessly Instead →") {
+                        coordinator.skipToWirelessPairing()
+                    }
+                    .buttonStyle(.link)
+                    .font(.caption)
                 }
             } else {
                 anywhereQRPairingView
