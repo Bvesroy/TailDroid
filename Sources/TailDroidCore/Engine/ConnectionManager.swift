@@ -892,14 +892,32 @@ public final class ConnectionManager: ObservableObject {
                 }
             }
         } else if device.autoConnect,
-                  !inFlightConnections.contains(deviceID),
-                  !pausedForMaxAttempts.contains(deviceID) {
-            // If a USB cable was plugged in, recover immediately even from rebootDetected/debuggingDisabled.
-            if await findMatchingUSBDevice(for: device, in: adbDevices)?.authState == .authorized {
+                  !inFlightConnections.contains(deviceID) {
+            let hasAuthorizedUSB = await findMatchingUSBDevice(for: device, in: adbDevices)?.authState == .authorized
+            let hasAuthorizedWireless = hasMatchingAuthorizedWirelessDevice(for: device, in: adbDevices)
+            // If a USB cable or authorized wireless ADB session is already present, recover immediately
+            // even from pausedForMaxAttempts / rebootDetected / debuggingDisabled.
+            if hasAuthorizedUSB || hasAuthorizedWireless {
+                pausedForMaxAttempts.remove(deviceID)
                 await connect(deviceID: deviceID, launchScrcpy: false)
-            } else if currentState == .disconnected, reconnectTasks[deviceID] == nil {
+            } else if !pausedForMaxAttempts.contains(deviceID),
+                      currentState == .disconnected,
+                      reconnectTasks[deviceID] == nil {
                 await scheduleReconnect(for: deviceID)
             }
+        }
+    }
+
+    private func hasMatchingAuthorizedWirelessDevice(
+        for device: PairedDevice,
+        in adbDevices: [ADBDeviceInfo]
+    ) -> Bool {
+        adbDevices.contains { entry in
+            guard entry.isWireless, entry.authState == .authorized else { return false }
+            let host = Self.extractIP(fromTarget: entry.serial)
+            let matchesKnownIP = (host != nil) && (host == device.localWiFiIP || host == device.tailscaleIP)
+            let matchesModel = entry.model == device.model || entry.model == device.name
+            return matchesKnownIP || matchesModel
         }
     }
 
