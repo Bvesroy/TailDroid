@@ -312,7 +312,7 @@ public struct SetupWizardView: View {
         case .complete:
             Button("Finish") {
                 Task {
-                    if await coordinator.completeSetup(connectInManager: true) != nil {
+                    if await coordinator.completeSetup(connectInManager: true, connectInBackground: true) != nil {
                         onComplete()
                     }
                 }

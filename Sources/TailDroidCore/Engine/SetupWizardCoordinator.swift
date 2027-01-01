@@ -590,7 +590,7 @@ public final class SetupWizardCoordinator: ObservableObject {
     // MARK: - Step 9: complete
 
     @discardableResult
-    public func completeSetup(connectInManager: Bool = true) async -> PairedDevice? {
+    public func completeSetup(connectInManager: Bool = true, connectInBackground: Bool = false) async -> PairedDevice? {
         guard var device = savedDevice else {
             errorMessage = "No saved device configuration to complete."
             return nil
@@ -610,9 +610,15 @@ public final class SetupWizardCoordinator: ObservableObject {
             if let connectionManager {
                 try await connectionManager.registerPairedDevice(
                     device,
-                    connectImmediately: connectInManager,
+                    connectImmediately: connectInManager && !connectInBackground,
                     launchScrcpy: false
                 )
+                if connectInManager && connectInBackground {
+                    let targetDeviceID = device.id
+                    Task { @MainActor in
+                        await connectionManager.connect(deviceID: targetDeviceID, launchScrcpy: false)
+                    }
+                }
             } else {
                 try store.upsertDevice(device)
             }

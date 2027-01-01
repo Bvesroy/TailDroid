@@ -42,18 +42,9 @@ final class SetupWizardPanelController {
     }
 
     func hide() {
-        guard let panel, panel.isVisible else { return }
-
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.14
-            context.timingFunction = CAMediaTimingFunction(name: .easeIn)
-            panel.animator().alphaValue = 0.0
-        }, completionHandler: { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.panel?.orderOut(nil)
-                self?.panel?.alphaValue = 1.0
-            }
-        })
+        guard let panel else { return }
+        panel.orderOut(nil)
+        panel.alphaValue = 1.0
     }
 
     private func centeredTopFrame(for size: NSSize) -> NSRect {
