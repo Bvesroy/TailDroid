@@ -178,7 +178,8 @@ public final class ScrcpyManager: ScrcpyManaging, @unchecked Sendable {
 
             if preferences.lowLatencyMode {
                 args.append("--video-buffer=0")
-                args.append("--video-codec-options=i-frame-interval=1")
+                let keyframeInterval = preferences.videoBitRateMbps <= 4 ? 2 : 1
+                args.append("--video-codec-options=i-frame-interval=\(keyframeInterval)")
             }
             if preferences.alwaysOnTop {
                 args.append("--always-on-top")

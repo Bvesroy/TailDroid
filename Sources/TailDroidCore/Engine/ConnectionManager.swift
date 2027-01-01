@@ -868,6 +868,18 @@ public final class ConnectionManager: ObservableObject {
                         let matchingPeer = tailscalePeers.first { $0.tailscaleIPs.contains(ip) }
                         tailscalePath = Self.derivePathType(from: matchingPeer)
                     }
+
+                    // Auto-tune high-latency cellular/WAN Tailscale devices still on heavy default
+                    // settings (1600p H.265 6-8 Mbps) to smooth 1080p60 H.264 3 Mbps.
+                    if let rtt = latencyMs,
+                       rtt >= 70,
+                       device.preferences.maxSize == 1600,
+                       device.preferences.videoCodec == .h265,
+                       device.preferences.videoBitRateMbps >= 6 {
+                        var smoothDevice = device
+                        smoothDevice.preferences.apply(profile: .tailscaleSaver)
+                        persistDevice(smoothDevice)
+                    }
                 }
             }
 

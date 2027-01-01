@@ -527,8 +527,10 @@ public struct DisplayPreferences: Sendable, Codable, Equatable, Hashable {
         case .tailscaleSaver:
             maxSize = 1080
             maxFPS = 60
-            videoBitRateMbps = 4
-            videoCodec = .h265
+            videoBitRateMbps = 3
+            videoCodec = .h264
+            audioBitRateKbps = 64
+            audioBufferMs = 120
         }
     }
 

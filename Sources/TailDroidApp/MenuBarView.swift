@@ -756,7 +756,8 @@ struct MenuBarView: View {
                 }
             }
 
-            if diag?.tailscalePath?.isRelayed == true && device.preferences.videoBitRateMbps > 4 {
+            let highLatencyTailscale = diag?.mode == .tailscale && (diag?.tailscaleLatencyMs ?? 0) >= 60
+            if (diag?.tailscalePath?.isRelayed == true || highLatencyTailscale) && device.preferences.videoBitRateMbps > 3 {
                 Button {
                     var updated = device.preferences
                     updated.apply(profile: .tailscaleSaver)
@@ -765,7 +766,11 @@ struct MenuBarView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "arrow.triangle.2.circlepath")
                             .font(.system(size: 10.5, weight: .semibold))
-                        Text("Relayed via DERP — Use Tailscale Saver (4 Mbps)")
+                        Text(
+                            diag?.tailscalePath?.isRelayed == true
+                                ? "Relayed via DERP — Use Tailscale Smooth (3M · H.264)"
+                                : "High Latency (\(Int(diag?.tailscaleLatencyMs ?? 0))ms) — Use Tailscale Smooth (3M · H.264)"
+                        )
                             .font(.system(size: 11, weight: .medium))
                             .lineLimit(1)
                         Spacer()
